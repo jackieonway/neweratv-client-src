@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101216">
+<title>登录电视 · NewEraTV</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101216;color:#f8f7f5;font:16px/1.55 "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;color-scheme:dark}
+main{width:min(100%,460px);margin:auto;padding:max(28px,env(safe-area-inset-top)) 24px 32px}
+header{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:750;letter-spacing:-.4px}
+svg{color:#ffab60}
+#state{margin-left:auto;font-size:13px;font-weight:500;color:#aaaeb9}
+#state.ready{color:#83dfb4}
+section{margin:clamp(32px,7vh,76px) 0 28px}
+h1{font-size:32px;letter-spacing:1px;margin:0 0 6px}
+p{color:#a8aeba;margin:0;font-size:14px}
+label{font-size:14px;font-weight:600;display:block;margin:18px 0 7px}
+input,button{font:inherit;border:0;border-radius:13px}
+input{width:100%;padding:15px 16px;color:white;background:#1d2129;border:1px solid #323844}
+input:focus-visible,button:focus-visible{outline:2px solid #ffab60;outline-offset:2px}
+input::placeholder{color:#858d9c}
+button{cursor:pointer}
+#submit{width:100%;background:#ffab60;color:#281609;font-weight:700;padding:15px;margin:22px 0 12px}
+#submit:active{background:#ffbd83}
+#submit:disabled{opacity:.52}
+.secret{position:relative}
+#password{padding-right:70px}
+#toggle{position:absolute;right:4px;inset-block:3px;font-size:14px;color:#ffbf82;background:transparent;padding:0 14px}
+#error{color:#ffb19d;margin-top:10px}
+footer{font-size:13px;color:#999fab;text-align:center}
+</style>
+<main>
+<header><svg width="36" height="31" viewBox="0 0 36 31" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><rect x="2" y="2" width="32" height="22" rx="6"/><path d="M12 29h12M14 8l9 5-9 5z" fill="currentColor" stroke-linejoin="round"/></svg>NewEraTV<span id="state" role="status">正在连接</span></header>
+<section><h1 id="title">登录电视</h1><p id="hint">请在可信的局域网内操作，保持电视扫码页打开。</p></section>
+<form autocomplete="off">
+<label for="site">站点地址</label><input id="site" type="url" required placeholder="https://tv.example.com" maxlength="1024" autocapitalize="off" spellcheck="false" inputmode="url">
+<label for="user">账号</label><input id="user" required placeholder="输入站点账号" maxlength="256" autocapitalize="off" spellcheck="false">
+<label for="password">密码</label>
+<div class="secret"><input id="password" type="password" required maxlength="512" placeholder="输入站点密码"><button type="button" id="toggle">显示</button></div>
+<p id="error" role="alert"></p>
+<button id="submit" disabled>在电视上登录</button>
+<footer>配置加密发送至电视，登录后二维码失效。</footer>
+</form>
+<noscript>请使用支持 JavaScript 的浏览器重新扫码。</noscript>
+</main>
+<script src="/setup.js"></script>
+</html>

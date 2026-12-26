@@ -1,0 +1,71 @@
+name: 客户端验证
+on:
+  push:
+    branches: [main, dev, 'feature/**', 'fix/**']
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      deployed_sha:
+        description: 已在目标设备上完成部署验证的 dev 提交完整 SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对合并路径与验证记录
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEPLOYED_SHA: ${{ inputs.deployed_sha }}
+        run: bash tool/check_merge.sh
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub -j 3
+      - run: python3 -B -m unittest discover -s test -p '*_test.py'
+      - run: python3 -B tool/audit_api.py
+      - name: 原生直播缓冲测试
+        run: |
+          g++ -std=c++17 -pthread test/windows/live_buffer_test.cpp -o "$RUNNER_TEMP/live_buffer"
+          timeout 20 "$RUNNER_TEMP/live_buffer"
+  packages:
+    needs: check
+    if: github.base_ref == 'main' || (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
+    uses: ./.github/workflows/build.yml
+    with:
+      source_sha: ${{ github.sha }}
+  gate:
+    name: 合并检查
+    if: always()
+    needs: [check, packages]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 核对测试和构建结果
+        env:
+          CHECK: ${{ needs.check.result }}
+          BUILD: ${{ needs.packages.result }}
+        run: |
+          test "$CHECK" = success
+          if [[ "$GITHUB_BASE_REF" == main ]]; then
+            test "$BUILD" = success
+          else
+            [[ "$BUILD" == success || "$BUILD" == skipped ]]
+          fi

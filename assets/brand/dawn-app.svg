@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">NewEraTV · 破晓</title>
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#1c213a"/><stop offset="1" stop-color="#080a17"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="56%" r="51%">
+      <stop stop-color="#ff601a" stop-opacity=".42"/><stop offset="1" stop-color="#e4381a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2=".18" y2="1">
+      <stop stop-color="#fff1a0"/><stop offset=".48" stop-color="#ffb23f"/><stop offset="1" stop-color="#ff5826"/>
+    </linearGradient>
+    <linearGradient id="water">
+      <stop stop-color="#ff452d"/><stop offset=".5" stop-color="#ff9f36"/><stop offset="1" stop-color="#ff452d"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#night)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <path fill="url(#sun)" fill-rule="evenodd" d="M192 562a320 320 0 0 1 640 0q0 20-20 20H212q-20 0-20-20Z M448 360Q448 326 478 343L619 424Q648 441 619 458L478 539Q448 556 448 522Z"/>
+  <rect x="154" y="624" width="716" height="52" rx="26" fill="url(#water)"/>
+  <rect x="316" y="718" width="392" height="42" rx="21" fill="#ff552e"/>
+</svg>
