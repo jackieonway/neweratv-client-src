@@ -22,13 +22,18 @@ jobs:
           - {target: android, runner: ubuntu-24.04}
           - {target: linux, runner: ubuntu-24.04}
           - {target: windows, runner: windows-2025}
-          - {target: macos, runner: macos-26}
-          - {target: ios, runner: macos-26}
+          - {target: macos, runner: macos-15}
+          - {target: ios, runner: macos-15-intel}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
+      - name: 选择兼容播放器的 Xcode SDK
+        if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
       - name: 安装 Linux 依赖
         if: matrix.target == 'linux'
         run: |
