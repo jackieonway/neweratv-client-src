@@ -9,7 +9,15 @@ import 'media_player_adapter.dart';
 /// GTK 直接订阅 libmpv 时间轴。点播等待可定位后再交给控制器。
 class LinuxMediaAdapter extends MediaPlayerAdapter {
   final _player = Player();
-  late final _video = VideoController(_player);
+  // Ubuntu 的 libmpv 会将不可用硬解器的探测失败上报为播放错误。
+  // auto-safe 仅尝试安全的硬解路径，保留软件回退和真实解码错误。
+  static const videoConfiguration = VideoControllerConfiguration(
+    hwdec: 'auto-safe',
+  );
+  late final _video = VideoController(
+    _player,
+    configuration: videoConfiguration,
+  );
   final _closed = Completer<void>();
 
   static MediaFailure failure(String error) {

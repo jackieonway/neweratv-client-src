@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ffi';
+import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
@@ -7,13 +8,19 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../playback/data/linux_media_adapter.dart';
 import '../../playback/data/media_player_adapter.dart';
 
 /// 直播可以没有正时长，直接等 桌面视频输出的第一帧。
 /// 认证、清单重写和断流重连仍由 LiveController 管理。
 class DesktopLiveAdapter extends TransportStreamAdapter {
   final _player = Player();
-  late final _video = VideoController(_player);
+  late final _video = VideoController(
+    _player,
+    configuration: Platform.isLinux
+        ? LinuxMediaAdapter.videoConfiguration
+        : const VideoControllerConfiguration(),
+  );
   bool _released = false;
   int _id = 0;
   static final _library = DynamicLibrary.executable();
