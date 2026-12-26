@@ -65,7 +65,7 @@ ldd NewEraTV/neweratv
 
 ## iOS 与 macOS
 
-最低目标为 iOS 15 和 macOS 12。使用 macOS、Xcode 和对应 SDK 构建。可在[多平台构建工作流](../.github/workflows/build.yml)中生成站外分发包。
+最低目标为 iOS 15 和 macOS 12。使用 Xcode 26 和对应 SDK 构建。可在[多平台构建工作流](../.github/workflows/build.yml)中生成站外分发包。
 
 ```sh
 flutter build ios --release --no-codesign --no-pub
