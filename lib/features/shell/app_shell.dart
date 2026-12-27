@@ -301,7 +301,6 @@ class AppShellState extends State<AppShell> {
         AppDestination.profile => AccountPage(
           discovery: widget.discoveryController,
           live: widget.liveController,
-          openSettings: () => _select(AppDestination.settings),
           playbackLauncher: widget.playbackLauncher,
           onSearch: _search,
           onLive: (item) {
@@ -315,9 +314,6 @@ class AppShellState extends State<AppShell> {
         ),
         AppDestination.settings => SettingsPage(
           preferences: widget.preferences,
-          openAdmin: canManage ? widget.adminLauncher : null,
-          openDevices: openDevices,
-          openAccount: () => _select(AppDestination.profile),
           themeController: widget.themeController,
         ),
       };

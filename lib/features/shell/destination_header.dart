@@ -4,8 +4,7 @@ import '../../core/app_name.dart';
 
 import '../../core/navigation/responsive_layout.dart';
 
-/// 一级页通用头部。管理入口只放在「我的」与「设置」，不占据普通观众首屏。
-
+/// 一级页通用头部。
 class DestinationHeader extends StatefulWidget {
   const DestinationHeader({
     super.key,

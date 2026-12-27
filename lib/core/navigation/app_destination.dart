@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// 六个一级入口。与 README 02 信息架构一致：
-/// 首页 / 片库 / 搜索 / 直播 / 我的 / 设置。管理后台归入「我的」与「设置」。
+/// 底栏与侧栏共用六个一级入口。账号和站点管理归入「我的」。
 enum AppDestination {
   home,
   library,

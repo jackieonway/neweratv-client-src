@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/app_name.dart';
+import 'package:neweratv/features/profile/data/personal_repository.dart';
+import 'package:neweratv/features/profile/domain/personal_controller.dart';
 import 'package:neweratv/features/session/data/auth_api.dart';
 import 'package:neweratv/features/session/data/session_store.dart';
 import 'package:neweratv/features/session/domain/session_controller.dart';
@@ -96,6 +98,69 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final role in ['user', 'owner']) {
+    testWidgets('管理入口只在我的主页按权限显示，账号与站点不再重复显示 $role', (tester) async {
+      final session = _controller(
+        AccountTransport(registerEnabled: false, role: role),
+      );
+      addTearDown(session.dispose);
+      await session.connect('https://qa.example');
+      await session.login('qa', 'secret');
+      final personal = PersonalController(
+        repository: InMemoryPersonalRepository(),
+        spaceKey: 'site:qa',
+        accountId: 'qa',
+      );
+      addTearDown(personal.dispose);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountPage(
+              controller: session,
+              personalController: personal,
+              openAdmin: (_) => opened.add('站点管理'),
+              openDevices: (_) => opened.add('设备管理'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byIcon(Icons.settings_outlined), findsNothing);
+      expect(find.text('退出登录'), findsOneWidget);
+      await tap(find.text('设备管理'));
+      if (role == 'owner') {
+        await tap(find.text('站点管理'));
+      } else {
+        expect(find.text('站点管理'), findsNothing);
+      }
+      expect(opened, ['设备管理', if (role == 'owner') '站点管理']);
+      await tap(find.text('账号与站点'));
+      expect(
+        find.byKey(const ValueKey('account-server-url-field')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('account-change-password-button')),
+        role == 'user' ? findsOneWidget : findsNothing,
+      );
+      for (final label in ['管理后台', '登录设备', '我的资料库', '退出登录']) {
+        expect(find.text(label), findsNothing);
+      }
+      await tap(find.byTooltip('返回我的'));
+      expect(find.text('观看记录'), findsOneWidget);
+      expect(find.text('退出登录'), findsOneWidget);
+    });
+  }
 
   testWidgets('站长不显示改密入口', (tester) async {
     final controller = _controller(

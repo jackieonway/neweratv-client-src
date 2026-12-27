@@ -13,16 +13,10 @@ class SettingsPage extends StatelessWidget {
     super.key,
     required this.themeController,
     this.preferences,
-    this.openAccount,
-    this.openAdmin,
-    this.openDevices,
   });
 
   final ThemeModeController themeController;
   final PlaybackPreferencesController? preferences;
-  final VoidCallback? openAccount;
-  final ValueChanged<BuildContext>? openAdmin;
-  final ValueChanged<BuildContext>? openDevices;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +54,7 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
           if (prefs != null) ...[
-            const DawnSection('播放'),
+            const DawnSection('点播设置'),
             DawnBox([
               toggle('自动连播', prefs.preferences.autoNext, prefs.setAutoNext),
               toggle(
@@ -70,25 +64,29 @@ class SettingsPage extends StatelessWidget {
                 key: const ValueKey('settings-block-ad'),
               ),
               toggle(
+                '选集倒序',
+                prefs.preferences.reverseOrder,
+                prefs.setReverseOrder,
+              ),
+            ]),
+            if (prefs.message case final message?) Text(message),
+            const DawnSection('直播设置'),
+            DawnBox([
+              toggle(
                 '断流自动重连',
                 prefs.preferences.liveAutoReconnect,
                 prefs.setLiveAutoReconnect,
                 key: const ValueKey('settings-live-auto-reconnect'),
               ),
-            ]),
-            if (prefs.message case final message?) Text(message),
-          ],
-          const DawnSection('账号与服务'),
-          DawnBox([
-            if (openAccount != null) DawnRow('账号与站点', tap: openAccount),
-            if (openDevices != null)
-              DawnRow(
-                '设备管理',
-                key: const ValueKey('settings-devices'),
-                tap: () => openDevices!(context),
+              toggle(
+                '直播横屏自动全屏',
+                prefs.preferences.autoFullscreen,
+                prefs.setAutoFullscreen,
               ),
-            if (openAdmin != null)
-              DawnRow('站点管理', tap: () => openAdmin!(context)),
+            ]),
+          ],
+          const DawnSection('应用'),
+          DawnBox([
             DawnRow(
               '关于 ${AppName.fallback}',
               trailing: const Text(_appVersion),
@@ -98,21 +96,6 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ]),
-          if (prefs != null) ...[
-            const DawnSection('更多播放设置'),
-            DawnBox([
-              toggle(
-                '直播横屏自动全屏',
-                prefs.preferences.autoFullscreen,
-                prefs.setAutoFullscreen,
-              ),
-              toggle(
-                '选集倒序',
-                prefs.preferences.reverseOrder,
-                prefs.setReverseOrder,
-              ),
-            ]),
-          ],
         ],
       ),
     );

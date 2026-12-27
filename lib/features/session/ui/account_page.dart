@@ -31,7 +31,6 @@ class AccountPage extends StatefulWidget {
     this.discovery,
     this.live,
     this.openAdmin,
-    this.openSettings,
     this.openDevices,
     this.playbackLauncher,
     this.onSearch,
@@ -39,7 +38,6 @@ class AccountPage extends StatefulWidget {
   });
 
   final SessionController controller;
-  final VoidCallback? openSettings;
   final PlaybackLauncher? playbackLauncher;
   final ValueChanged<String>? onSearch;
   final ValueChanged<FavoriteEntry>? onLive;
@@ -316,11 +314,6 @@ class _AccountPageState extends State<AccountPage> {
     );
     return DawnPage(
       title: '我的',
-      action: IconButton(
-        tooltip: '设置',
-        onPressed: widget.openSettings,
-        icon: Icon(Icons.settings_outlined, color: p.ink),
-      ),
       children: [
         const SizedBox(height: 12),
         Row(
@@ -409,17 +402,16 @@ class _AccountPageState extends State<AccountPage> {
               ),
             ),
           ),
+        ]),
+        const SizedBox(height: 12),
+        DawnBox([
+          DawnRow('账号与站点', tap: () => setState(() => _manage = true)),
           if (widget.openDevices != null)
             DawnRow(
               '设备管理',
               key: const ValueKey('account-devices'),
               tap: () => widget.openDevices!(context),
             ),
-          DawnRow(
-            '账号与站点',
-            subtitle: snapshot?.serverVersion,
-            tap: () => setState(() => _manage = true),
-          ),
           if (widget.openAdmin != null &&
               snapshot?.capabilities.canAccessAdmin == true)
             DawnRow(
@@ -608,61 +600,20 @@ class _AccountPageState extends State<AccountPage> {
                 value: snapshot?.capabilities.role.label ?? '—',
               ),
               _InfoRow(label: '版本', value: snapshot?.serverVersion ?? '—'),
-              const SizedBox(height: 12),
-              if (widget.openAdmin != null &&
-                  (snapshot?.capabilities.canAccessAdmin ?? false))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FilledButton.tonalIcon(
-                    key: const ValueKey<String>('open-admin-button'),
-                    onPressed: () => widget.openAdmin?.call(context),
-                    icon: const Icon(Icons.admin_panel_settings_rounded),
-                    label: const Text('管理后台'),
+              // 独立登录页没有「我的」主页，仍需提供退出入口。
+              if (widget.personalController == null) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  button: true,
+                  label: '退出登录按钮',
+                  child: OutlinedButton.icon(
+                    key: const ValueKey<String>('account-logout-button'),
+                    onPressed: controller.isBusy ? null : _logout,
+                    icon: const Icon(Icons.logout_rounded),
+                    label: const Text('退出登录'),
                   ),
                 ),
-              if (widget.openDevices != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FilledButton.tonalIcon(
-                    key: const ValueKey('account-devices'),
-                    onPressed: () => widget.openDevices?.call(context),
-                    icon: const Icon(Icons.devices_outlined),
-                    label: const Text('登录设备'),
-                  ),
-                ),
-              if (widget.personalController != null)
-                FilledButton.tonalIcon(
-                  key: const ValueKey<String>('open-personal-data-button'),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => PersonalDataPage(
-                        controller: widget.personalController!,
-                        playbackLauncher: widget.playbackLauncher,
-                        onSearch: (query) {
-                          Navigator.pop(context);
-                          widget.onSearch?.call(query);
-                        },
-                        onLive: (item) {
-                          Navigator.pop(context);
-                          widget.onLive?.call(item);
-                        },
-                      ),
-                    ),
-                  ),
-                  icon: const Icon(Icons.auto_stories_rounded),
-                  label: const Text('我的资料库'),
-                ),
-              const SizedBox(height: 12),
-              Semantics(
-                button: true,
-                label: '退出登录按钮',
-                child: OutlinedButton.icon(
-                  key: const ValueKey<String>('account-logout-button'),
-                  onPressed: controller.isBusy ? null : _logout,
-                  icon: const Icon(Icons.logout_rounded),
-                  label: const Text('退出登录'),
-                ),
-              ),
+              ],
             ],
           ),
         ),
