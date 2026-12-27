@@ -572,6 +572,36 @@ void main() {
       expect(transport.configFilePayloads, isEmpty, reason: '取消保存不写入');
     });
 
+    testWidgets('保存订阅设置后返回不再误报站点草稿', (tester) async {
+      final transport = _SubTransport();
+      final parent = await _parent(transport);
+      await tester.pumpWidget(
+        MaterialApp(home: AdminShellPage(controller: parent)),
+      );
+      await tester.pumpAndSettle();
+      await openAdminForm(tester, 'subscription');
+      Future<void> tap(String key) async {
+        final target = find.byKey(ValueKey(key));
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('subscription-auto-update');
+      await tap('subscription-save');
+      await tap('subscription-confirm');
+      expect(transport.configFilePayloads, hasLength(1));
+      expect(find.text('订阅设置已保存'), findsOneWidget);
+      await tap('admin-form-back');
+      expect(find.text('有未保存的修改'), findsNothing);
+      expect(find.byKey(const ValueKey('admin-form-back')), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('有未保存的修改'), findsNothing);
+      expect(find.byKey(const ValueKey('admin-close')), findsNothing);
+    });
+
     testWidgets('后台外壳订阅页展示面板', (tester) async {
       final transport = _SubTransport();
       final parent = await _parent(transport);

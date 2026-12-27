@@ -422,6 +422,7 @@ class LiveViewerState extends State<LiveViewer> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: InkWell(
+                key: const ValueKey('live-guide'),
                 onTap: guide,
                 child: Container(
                   height: 46,
@@ -468,6 +469,7 @@ class LiveViewerState extends State<LiveViewer> {
                   ),
                 ),
                 TextButton(
+                  key: const ValueKey('live-guide'),
                   style: TextButton.styleFrom(foregroundColor: p.muted),
                   onPressed: guide,
                   child: const Text('全天 ›'),
@@ -649,8 +651,10 @@ class LiveViewerState extends State<LiveViewer> {
       else
         const Spacer(),
       if (volume != null) stageButton(Icons.volume_up_outlined, '音量', volume),
-      stageAction('频道', channels),
-      stageAction('节目单', guide, key: const ValueKey('live-guide')),
+      if (exit != null) ...[
+        stageAction('频道', channels),
+        stageAction('节目单', guide),
+      ],
       if (exit != null)
         stageButton(Icons.fullscreen_exit, '退出全屏', exit)
       else

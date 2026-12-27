@@ -58,7 +58,10 @@ void main() {
   });
   testWidgets('缺失海报不使用模拟场景图', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: ContentPoster(url: '')));
-    expect(find.byType(Image), findsNothing);
-    expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget);
+
+    expect(
+      find.image(const AssetImage('assets/brand/dawn-mark.png')),
+      findsOneWidget,
+    );
   });
 }

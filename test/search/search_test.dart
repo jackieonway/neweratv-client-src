@@ -4,11 +4,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/network/api_transport.dart';
-import 'package:neweratv/features/local/data/local_models.dart';
+
 import 'package:neweratv/features/playback/data/playback_models.dart';
 import 'package:neweratv/features/profile/data/personal_repository.dart';
 import 'package:neweratv/features/profile/domain/personal_controller.dart';
-import 'package:neweratv/features/search/data/local_search.dart';
+
 import 'package:neweratv/features/search/data/search_api.dart';
 import 'package:neweratv/features/search/data/search_models.dart';
 import 'package:neweratv/features/search/data/sse_client.dart';
@@ -50,13 +50,10 @@ String _sseFixture({
 
 SearchCoordinator _coordinator({
   SearchApi? siteApi,
-  LocalSearchClient? localClient,
-  List<LocalSearchSource> Function()? localSources,
+
   String? Function()? cookie,
 }) {
   final coordinator = SearchCoordinator(
-    localClient: localClient,
-    sourcesResolver: localSources ?? (() => const <LocalSearchSource>[]),
     cookieResolver:
         cookie ?? (() => 'ntv_session=TOKEN; ntv_refresh=refresh-TOKEN'),
   );
@@ -471,7 +468,7 @@ void main() {
       expect(controller.results.length, 2);
     });
 
-    test('站点配置清空后搜索无源，不回退本地订阅', () async {
+    test('站点没有配置来源时显示无源状态', () async {
       final remote = SearchApi(
         FakeTransport(handler: (_, _) async => throw StateError('只读取事件流')),
         Uri.parse(_base),
@@ -480,54 +477,11 @@ void main() {
               'data: {"type":"complete","totalResults":0,"completedSources":0,"timestamp":2}\n\n',
         ]),
       );
-      var localReads = 0;
-      final coordinator = _coordinator(
-        siteApi: remote,
-        localSources: () {
-          ++localReads;
-          return const [];
-        },
-      );
+      final coordinator = _coordinator(siteApi: remote);
       addTearDown(coordinator.dispose);
       await coordinator.submit('验收');
       expect(coordinator.outcome, SearchOutcome.noSources);
       expect(coordinator.results, isEmpty);
-      expect(localReads, 0);
-    });
-    test('本地模式不请求站点私有接口，直查订阅源', () async {
-      final transport = FakeTransport(
-        handler: (request, token) async {
-          // 本地源接口路径不是站点 /api/*。
-          expect(request.url.host, contains('local-source.example'));
-          expect(request.url.queryParameters['wd'], '夜行');
-          return ApiResponse(
-            statusCode: 200,
-            headers: const {'content-type': 'application/json'},
-            body: '{"list":[{"vod_id":"9","vod_name":"夜行列车","vod_pic":"https://p.example/9.jpg","vod_year":"2024"}]}',
-          );
-        },
-      );
-      final controller = _coordinator(
-        localClient: LocalSearchClient(transport),
-        localSources: () => const [
-          LocalSearchSource(
-            key: 'loc1',
-            name: '本地源一',
-            api: 'https://local-source.example/api.php',
-          ),
-        ],
-      );
-      controller.localMode = true;
-      await controller.submit('夜行');
-      expect(controller.phase, SearchPhase.done);
-      expect(controller.outcome, SearchOutcome.none);
-      expect(controller.results.single.source, 'loc1');
-      expect(controller.results.single.title, '夜行列车');
-      // 断言整次搜索没有任何站点私有路径请求。
-      expect(
-        transport.requests.any((r) => r.url.path.startsWith('/api/')),
-        isFalse,
-      );
     });
 
     test('大列表：2000 条结果筛选与排序不失控', () async {

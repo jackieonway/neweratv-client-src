@@ -11,11 +11,13 @@ class ContentPoster extends StatefulWidget {
     required this.url,
     this.api,
     this.proxyType = '',
+    this.placeholderAlignment = Alignment.center,
   });
 
   final String url;
   final DiscoveryApi? api;
   final String proxyType;
+  final Alignment placeholderAlignment;
 
   @override
   State<ContentPoster> createState() => _ContentPosterState();
@@ -29,7 +31,22 @@ class _ContentPosterState extends State<ContentPoster> {
   Widget build(BuildContext context) {
     final fallback = ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: const Center(child: Icon(Icons.image_not_supported_outlined)),
+      child: Align(
+        alignment: widget.placeholderAlignment,
+        child: FractionallySizedBox(
+          widthFactor: .45,
+          heightFactor: .45,
+          child: Center(
+            child: Image.asset(
+              'assets/brand/dawn-mark.png',
+              width: 96,
+              height: 96,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+            ),
+          ),
+        ),
+      ),
     );
     final api = widget.api;
     final uri = api == null
@@ -76,7 +93,12 @@ class _ContentPosterState extends State<ContentPoster> {
               proxy != null &&
               proxy != uri &&
               api.isImageProxy(proxy)
-          ? ContentPoster(url: widget.url, api: api, proxyType: 'server')
+          ? ContentPoster(
+              url: widget.url,
+              api: api,
+              proxyType: 'server',
+              placeholderAlignment: widget.placeholderAlignment,
+            )
           : fallback,
     );
   }

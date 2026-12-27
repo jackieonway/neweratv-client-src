@@ -51,6 +51,10 @@ void main() {
         for (final tab in c.visibleTabs) {
           await tap('admin-tab-${tab.wireName}');
           await snap('admin-${tab.wireName}');
+          if (tab.wireName == 'version') {
+            expect(find.text('1.0.1'), findsOneWidget);
+            expect(find.text('1.2.0'), findsOneWidget);
+          }
           if (['migration', 'reset'].contains(tab.wireName)) {
             await tap('admin-action-2');
             expect(find.text('确认变更'), findsOneWidget);

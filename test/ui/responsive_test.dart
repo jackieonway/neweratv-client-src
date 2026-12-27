@@ -17,9 +17,7 @@ import 'package:neweratv/features/discovery/domain/discovery_controller.dart';
 import 'package:neweratv/features/discovery/ui/scene_art.dart';
 import 'package:neweratv/features/discovery/ui/spotlight.dart';
 import 'package:neweratv/features/live/domain/live_controller.dart';
-import 'package:neweratv/features/local/data/local_repository.dart';
-import 'package:neweratv/features/local/domain/local_space_controller.dart';
-import 'package:neweratv/features/local/domain/subscription_fetcher.dart';
+
 import 'package:neweratv/features/playback/data/playback_models.dart';
 import 'package:neweratv/features/playback/data/playback_preferences.dart';
 import 'package:neweratv/features/playback/domain/playback_controller.dart';
@@ -174,10 +172,7 @@ void main() {
             home: AppShell(
               themeController: ThemeModeController(),
               sessionController: _ReviewSession(AuthApi(transport)),
-              localSpaceController: LocalSpaceController(
-                fetcher: HttpSubscriptionFetcher(transport),
-                repository: InMemoryLocalRepository(),
-              ),
+
               personalController: data,
               discoveryController: DiscoveryController(
                 api: DiscoveryApi(transport, site),
@@ -185,10 +180,7 @@ void main() {
               ),
               animeCalendarController: calendar<AnimeLoad>(),
               bangumiCalendarController: calendar<BangumiLoad>(),
-              searchController: SearchCoordinator(
-                sourcesResolver: () => [],
-                cookieResolver: () => null,
-              ),
+              searchController: SearchCoordinator(cookieResolver: () => null),
               liveController: LiveController(
                 adapterFactory: _Still.new,
                 cookieResolver: () => null,
@@ -289,7 +281,7 @@ void main() {
         ),
       );
       await _capture(t, 'player-$width');
-      expect(find.text('选集'), findsNWidgets(2));
+      expect(find.text('选集'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await controller.close();
       final admin = AdminController(

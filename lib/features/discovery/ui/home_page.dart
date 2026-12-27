@@ -4,6 +4,7 @@ import '../../../core/widgets/dawn_layout.dart';
 import '../../../core/app_name.dart';
 import '../../../core/theme/player_v2.dart';
 import 'dawn_poster.dart';
+import 'open_content.dart';
 
 import '../../calendar/data/calendar_models.dart';
 import '../../calendar/domain/calendar_controller.dart';
@@ -27,7 +28,6 @@ class HomePage extends StatefulWidget {
     required this.bangumiCalendarController,
     this.playbackLauncher,
     this.connect,
-    this.subscribe,
     this.openLibrary,
     this.openSearch,
     this.onSearch,
@@ -39,7 +39,7 @@ class HomePage extends StatefulWidget {
   final CalendarController<AnimeLoad> animeCalendarController;
   final CalendarController<BangumiLoad> bangumiCalendarController;
   final PlaybackLauncher? playbackLauncher;
-  final VoidCallback? connect, subscribe, openLibrary, openSearch;
+  final VoidCallback? connect, openLibrary, openSearch;
   final ValueChanged<String>? onSearch;
   final ValueChanged<FavoriteEntry>? onLive;
 
@@ -124,23 +124,12 @@ class _HomePageState extends State<HomePage> {
       widget.onSearch?.call(item.title);
       return;
     }
-    setState(() => _resolving = true);
+    _resolving = true;
     try {
-      final target = await widget.controller.resolveHome(item);
-      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
-      if (target == null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没有匹配的可用片源，请选择其他影片')));
-        return;
-      }
-      launch(context, target);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('片源加载失败，请稍后重试')));
-      }
+      final target = await resolveContent(context, widget.controller, item);
+      if (mounted && target != null) launch(context, target);
     } finally {
-      if (mounted) setState(() => _resolving = false);
+      _resolving = false;
     }
   }
 
@@ -346,11 +335,8 @@ class _HomePageState extends State<HomePage> {
             resume: () => _resume(records.first),
             search: _play,
             connect: widget.connect,
-            subscribe: widget.subscribe,
-            local: controller.siteId == 'local',
             loading: controller.isFeaturedLoading,
           ),
-          if (_resolving) const LinearProgressIndicator(),
           if (records.isNotEmpty) ...[
             DawnSection(
               '继续播放',

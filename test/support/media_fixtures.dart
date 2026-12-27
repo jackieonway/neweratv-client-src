@@ -68,6 +68,12 @@ class FakeMediaAdapter implements MediaPlayerAdapter {
     return duration;
   }
 
+  double volume = 1;
+  @override
+  Future<void> setVolume(double level) async {
+    volume = level;
+  }
+
   @override
   Future<void> play() async => playCount++;
 

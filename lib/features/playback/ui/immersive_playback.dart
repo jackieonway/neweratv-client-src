@@ -10,11 +10,12 @@ import 'package:flutter/services.dart';
 import 'video_stage.dart';
 import 'playback_indicators.dart';
 import 'vod_scrub.dart';
-import '../../../core/widgets/player_sheet.dart';
+import '../data/media_player_adapter.dart';
+import 'volume_popup.dart';
 
 /// 仅管理展示和系统窗口，不拥有媒体适配器或播放会话。
 abstract interface class ImmersivePlatform {
-  Future<void> enter();
+  Future<void> enter({bool followRotation = false});
   Future<void> leave();
   Future<void> adjust({required bool brightness, required double delta});
 }
@@ -33,8 +34,19 @@ class AndroidImmersivePlatform implements ImmersivePlatform {
     await _channel.invokeMethod<void>(method, arguments);
   }
 
+  Future<void> followLiveRotation(bool enabled) async {
+    try {
+      await _invoke('followLiveRotation', enabled);
+    } on PlatformException {
+      // 窗口不允许更改方向时仍可根据系统旋转进入全屏。
+    } on MissingPluginException {
+      // 测试宿主可能没有 Android 窗口通道。
+    }
+  }
+
   @override
-  Future<void> enter() => _invoke('enter');
+  Future<void> enter({bool followRotation = false}) =>
+      _invoke('enter', followRotation);
 
   @override
   Future<void> leave() => _invoke('leave');
@@ -50,6 +62,8 @@ class ImmersivePlayback extends StatefulWidget {
     required this.listenable,
     required this.surface,
     this.output,
+    this.playerVolume,
+    this.followRotation = false,
     required this.title,
     required this.isPlaying,
     required this.togglePlayback,
@@ -64,6 +78,8 @@ class ImmersivePlayback extends StatefulWidget {
   });
 
   final PlaybackOutput? output;
+  final PlaybackVolume? playerVolume;
+  final bool followRotation;
   final Listenable listenable;
   final Widget? Function() surface;
   final String Function() title;
@@ -106,7 +122,9 @@ class _ImmersivePlaybackState extends State<ImmersivePlayback> {
   @override
   void initState() {
     super.initState();
-    _operations = _run(widget.platform.enter);
+    _operations = _run(
+      () => widget.platform.enter(followRotation: widget.followRotation),
+    );
   }
 
   Future<void> _run(Future<void> Function() operation) async {
@@ -229,63 +247,56 @@ class _ImmersivePlaybackState extends State<ImmersivePlayback> {
     });
   }
 
+  bool _volumeOpen = false;
   Future<void> _volume() async {
+    if (_volumeOpen || _closing || _locked) return;
+    _volumeOpen = true;
     setState(_dismissIndicators);
-    final platform = widget.platform;
-    if (platform is AndroidImmersivePlatform) {
-      double? level;
-      await _run(() async {
-        level = await platform.readLevel(false);
-      });
-      if (!mounted || _closing || _locked) return;
-      if (level != null) {
-        await showPlayerSheet<void>(
-          context,
-          '音量',
-          StatefulBuilder(
-            builder: (sheet, update) => Slider(
-              activeColor: const Color(0xff087bfa),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
-              value: level!.clamp(0, 1),
-              onChanged: (v) {
-                update(() => level = v);
-                _operations = _operations.then(
-                  (_) => _run(() async {
-                    await platform.writeLevel(false, v);
-                  }),
-                );
-              },
-            ),
-          ),
-        );
+    try {
+      final platform = widget.platform;
+      double? systemLevel;
+      if (platform is AndroidImmersivePlatform) {
+        await _run(() async {
+          systemLevel = await platform.readLevel(false);
+        });
+      }
+      if (!mounted ||
+          _closing ||
+          _locked ||
+          ModalRoute.isCurrentOf(context) == false) {
         return;
       }
+      final player = widget.playerVolume;
+      final initial = systemLevel ?? player?.level;
+      if (initial == null) return;
+      await showGeneralDialog<void>(
+        context: context,
+        barrierColor: Colors.transparent,
+        barrierDismissible: true,
+        barrierLabel: '关闭音量调节',
+        transitionDuration: const Duration(milliseconds: 140),
+        pageBuilder: (ctx, _, _) => VolumePopup(
+          initial: initial.clamp(0.0, 1.0),
+          write: (value) async {
+            double? result;
+            _operations = _operations.then(
+              (_) => _run(() async {
+                if (systemLevel != null &&
+                    platform is AndroidImmersivePlatform) {
+                  result = await platform.writeLevel(false, value);
+                } else {
+                  result = await player?.set(value);
+                }
+              }),
+            );
+            await _operations;
+            return result;
+          },
+        ),
+      );
+    } finally {
+      _volumeOpen = false;
     }
-
-    showPlayerSheet<void>(
-      context,
-      '音量',
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          for (final sign in [-1, 1])
-            IconButton(
-              tooltip: sign < 0 ? '减小音量' : '增大音量',
-              onPressed: () {
-                _operations = _operations.then(
-                  (_) => _run(
-                    () => widget.platform.adjust(
-                      brightness: false,
-                      delta: sign * .1,
-                    ),
-                  ),
-                );
-              },
-              icon: Icon(sign < 0 ? Icons.volume_down : Icons.volume_up),
-            ),
-        ],
-      ),
-    );
   }
 
   void _hold(bool value) {
@@ -317,6 +328,20 @@ class _ImmersivePlaybackState extends State<ImmersivePlayback> {
             builder: (ctx, bounds) {
               if (widget.output?.pip == true) {
                 return Center(child: widget.surface());
+              }
+              if (widget.followRotation &&
+                  !_locked &&
+                  MediaQuery.orientationOf(context) == Orientation.portrait &&
+                  ModalRoute.isCurrentOf(context) == true) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted &&
+                      widget.output?.pip != true &&
+                      ModalRoute.isCurrentOf(context) == true &&
+                      MediaQuery.orientationOf(context) ==
+                          Orientation.portrait) {
+                    unawaited(_exit());
+                  }
+                });
               }
               final width = bounds.maxWidth;
               final scrub = widget.scrub;

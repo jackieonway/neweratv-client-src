@@ -1,15 +1,17 @@
+import 'package:html/parser.dart' show parseFragment;
+
 import '../../../core/network/api_failure.dart';
 import '../../../core/network/api_transport.dart';
 import '../../../core/network/site_url.dart';
 import 'playback_models.dart';
 import '../../discovery/data/discovery_models.dart' show validScore;
 
-/// 站点详情加载器抽象：站点模式走 `/api/detail`，本地模式直接查订阅源。
+/// 通过站点详情接口加载可播放媒体。
 abstract class DetailLoader {
   Future<PlaybackMedia> load(PlaybackTarget target);
 }
 
-/// 站点模式：`GET /api/detail?id=&source=`，携带 `auth` Cookie。
+/// 站点模式：`GET /api/detail?id=&source=`，携带站点会话。
 ///
 /// 契约（NewEraTV `d78b2b7` user::detail）：
 /// - 缺参 → 400；非法 ID → 400；来源不存在或无权限 → 400；
@@ -35,7 +37,12 @@ class SiteDetailLoader implements DetailLoader {
       );
     }
     try {
-      return await api.fetch(target.source, target.id, _cookieResolver());
+      return await api.fetch(
+        target.source,
+        target.id,
+        _cookieResolver(),
+        fallback: target,
+      );
     } on ApiException catch (error) {
       if (error.isUnauthorized) onUnauthorized?.call();
       rethrow;
@@ -55,7 +62,12 @@ class DetailApi {
   final ApiTransport _transport;
   final Uri _base;
 
-  Future<PlaybackMedia> fetch(String source, String id, String? cookie) async {
+  Future<PlaybackMedia> fetch(
+    String source,
+    String id,
+    String? cookie, {
+    PlaybackTarget? fallback,
+  }) async {
     final response = await _transport.send(
       ApiRequest(
         method: 'GET',
@@ -113,24 +125,54 @@ class DetailApi {
         .map((value) => value is String ? value : '')
         .toList();
 
+    String field(String key, [String? backup]) {
+      final value = json[key];
+      return value is String && value.trim().isNotEmpty
+          ? value.trim()
+          : backup?.trim() ?? '';
+    }
+
+    final genres = field('class', fallback?.genres);
+    final category = field('type_name', fallback?.category);
+    final description = _synopsis(field('desc'));
     return PlaybackMedia(
       source: json['source'] is String ? json['source'] as String : source,
       id: json['id']?.toString() ?? id,
-      title: json['title'] is String ? json['title'] as String : '',
-      poster: json['poster'] is String ? json['poster'] as String : '',
-      sourceName: json['source_name'] is String
-          ? json['source_name'] as String
-          : '',
-      year: json['year'] is String ? json['year'] as String : '',
+      title: field('title', fallback?.title),
+      poster: field('poster', fallback?.poster),
+      sourceName: field('source_name', fallback?.sourceName),
+      year: field('year', fallback?.year),
       episodes: episodes,
       episodeTitles: titles,
-      category: [json['type_name'], json['class']]
-          .whereType<String>()
-          .map((s) => s.trim())
-          .firstWhere((s) => s.isNotEmpty, orElse: () => ''),
+      category: category.isEmpty ? genres : category,
+      genres: genres,
       score: validScore(json['rate'] ?? json['score'] ?? json['douban_score']),
       doubanId: int.tryParse(json['douban_id']?.toString() ?? ''),
-      desc: json['desc'] is String ? json['desc'] as String : '',
+      desc: description.isNotEmpty
+          ? description
+          : _synopsis(fallback?.description ?? ''),
     );
   }
+}
+
+/// 站点返回的简介可能带有 HTML 标签、实体或多余空行。
+String _synopsis(String raw) {
+  if (raw.isEmpty) return '';
+  var text = raw;
+  if (text.contains('<') || text.contains('&')) {
+    final fragment = parseFragment(
+      text.replaceAll(
+        RegExp(r'<(?:br\s*/?|/p|/div)>', caseSensitive: false),
+        '\n',
+      ),
+    );
+    for (final element in fragment.querySelectorAll('script, style')) {
+      element.remove();
+    }
+    text = fragment.text ?? '';
+  }
+  return text
+      .replaceAll('\u00a0', ' ')
+      .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+      .trim();
 }

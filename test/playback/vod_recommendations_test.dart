@@ -16,6 +16,57 @@ import 'package:neweratv/features/shell/workspace.dart';
 import '../support/fake_transport.dart' show FakeTransport;
 
 void main() {
+  testWidgets('同一播放页更新年份或刷新精选时重排推荐，进度重建不触发查询', (tester) async {
+    var first = '旧作';
+    final transport = FakeTransport(
+      handler: (_, _) async => ApiResponse(
+        statusCode: 200,
+        headers: const {},
+        body:
+            '{"list":[{"id":"1","title":"$first","year":"2001"},'
+            '{"id":"2","title":"新作","year":"2025"}]}',
+      ),
+    );
+    final discovery = DiscoveryController(
+      siteId: 'test',
+      api: DiscoveryApi(transport, Uri.parse('https://site.example')),
+    );
+    addTearDown(discovery.dispose);
+    Future<void> showYear(String year) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkspaceNavigation(
+            account: '测试用户',
+            navigate: (_, _) {},
+            child: Scaffold(
+              body: VodRecommendations(
+                discovery: discovery,
+                currentTitle: '当前作品',
+                category: '电影',
+                year: year,
+                beforeSearch: () async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    double left(String title) => tester.getTopLeft(find.text(title)).dx;
+    await showYear('2000');
+    expect(left('旧作'), lessThan(left('新作')));
+    await showYear('2000');
+    await showYear('2026');
+    expect(left('新作'), lessThan(left('旧作')));
+    expect(transport.requests, hasLength(1));
+    first = '更新作品';
+    await discovery.loadFeatured(forceNetwork: true);
+    await tester.pumpAndSettle();
+    expect(find.text('旧作'), findsNothing);
+    expect(find.text('更新作品'), findsOneWidget);
+  });
+
   testWidgets('推荐取自真实发现接口契约，保存结束后按片名打开搜索', (tester) async {
     final transport = FakeTransport(
       handler: (request, _) async {
@@ -79,10 +130,7 @@ void main() {
   });
 
   testWidgets('推荐从播放页回到既有搜索页时同步输入框', (tester) async {
-    final search = SearchCoordinator(
-      sourcesResolver: () => const [],
-      cookieResolver: () => null,
-    );
+    final search = SearchCoordinator(cookieResolver: () => null);
     final personal = PersonalController(
       repository: InMemoryPersonalRepository(),
       spaceKey: 'test',

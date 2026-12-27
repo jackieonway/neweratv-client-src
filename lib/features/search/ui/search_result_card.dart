@@ -35,17 +35,7 @@ class SearchResultCard extends StatelessWidget {
                 .showSnackBar(SnackBar(content: Text('播放入口未装配：${item.title}')));
             return;
           }
-          handler(
-            PlaybackTarget(
-              source: item.source,
-              id: item.id,
-              title: item.title,
-              poster: item.poster,
-              sourceName: item.sourceName,
-              year: item.year,
-              searchTitle: item.title,
-            ),
-          );
+          handler(PlaybackTarget.fromResult(item));
         },
         borderRadius: BorderRadius.circular(10),
         child: Column(

@@ -11,18 +11,6 @@ import '../../profile/data/personal_models.dart';
 import '../../profile/domain/personal_controller.dart';
 import '../data/live_api.dart';
 import '../data/live_models.dart';
-import '../data/local_live.dart';
-
-/// 本地直播源解析回调：拉取订阅直播源清单与 M3U 内容。
-class LocalLiveResolver {
-  LocalLiveResolver({required this.sources, required this.fetchContent});
-
-  /// 当前订阅的直播源（本地模式）。
-  final List<LiveSourceEntry> Function() sources;
-
-  /// 拉取直播源 M3U 文本；失败抛异常。
-  final Future<String> Function(String url) fetchContent;
-}
 
 enum LivePhase {
   idle,
@@ -43,20 +31,16 @@ class LiveController extends ChangeNotifier {
     this.personal,
     this.api,
     required String? Function() cookieResolver,
-    LocalLiveResolver? localResolver,
     this.proxyBaseResolver,
     this.hlsTransport,
     this.monitorPlayback = false,
-  }) : _cookie = cookieResolver,
-       _local = localResolver;
+  }) : _cookie = cookieResolver;
 
   final MediaPlayerAdapterFactory adapterFactory;
   final PersonalController? personal;
 
-  /// 站点直播接口：站点/本地模式切换时由外部重绑（本地模式为 null）。
   LiveApi? api;
   final String? Function() _cookie;
-  final LocalLiveResolver? _local;
   final Uri? Function()? proxyBaseResolver;
 
   final ApiTransport? hlsTransport;
@@ -211,12 +195,12 @@ class LiveController extends ChangeNotifier {
 
   LiveHlsSession? _hls;
   MediaPlayerAdapter? _adapter;
+  late final volume = PlaybackVolume(() => _adapter);
   Widget? get surface => _adapter?.surface;
   int _seq = 0;
   int _tuneSeq = 0;
   int _epgSeq = 0;
   bool _disposed = false;
-  bool localMode = false;
 
   LivePhase _phase = LivePhase.idle;
   List<LiveSourceEntry> _sources = const <LiveSourceEntry>[];
@@ -300,24 +284,21 @@ class LiveController extends ChangeNotifier {
     return null;
   }
 
-  void bind({required bool localMode, bool reset = false}) {
-    if (reset || this.localMode != localMode) {
-      _cancelRecovery();
-      _seq++;
-      _tuneSeq++;
-      _epgSeq++;
-      unawaited(_releaseAdapter());
-      _sources = [];
-      _channels = [];
-      _currentChannel = null;
-      _attempt = null;
-      _selectedSource = null;
-      _epg = [];
-      _error = null;
-      _message = null;
-      _phase = LivePhase.idle;
-    }
-    this.localMode = localMode;
+  void reset() {
+    _cancelRecovery();
+    _seq++;
+    _tuneSeq++;
+    _epgSeq++;
+    unawaited(_releaseAdapter());
+    _sources = [];
+    _channels = [];
+    _currentChannel = null;
+    _attempt = null;
+    _selectedSource = null;
+    _epg = [];
+    _error = null;
+    _message = null;
+    _phase = LivePhase.idle;
   }
 
   Future<void> loadSources() async {
@@ -332,9 +313,7 @@ class LiveController extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final sources = localMode
-          ? (_local?.sources() ?? const <LiveSourceEntry>[])
-          : await _apiSources();
+      final sources = await _apiSources();
       if (seq != _seq || _disposed) return;
       _sources = sources.where((source) => !source.disabled).toList();
       if (_sources.isEmpty) {
@@ -394,9 +373,7 @@ class LiveController extends ChangeNotifier {
     bool stale() =>
         _disposed || scope != _seq || request != _refreshId || !inPlayback;
     try {
-      final result = localMode
-          ? await _localChannels(key)
-          : await _apiChannels(key);
+      final result = await _apiChannels(key);
       if (stale()) return null;
       if (result.isEmpty) return false;
       _channels = result;
@@ -422,9 +399,7 @@ class LiveController extends ChangeNotifier {
     _phase = LivePhase.loadingChannels;
     notifyListeners();
     try {
-      final channels = localMode
-          ? await _localChannels(key)
-          : await _apiChannels(key);
+      final channels = await _apiChannels(key);
       if (seq != _seq || _disposed) return;
       _channels = channels;
       _phase = LivePhase.ready;
@@ -452,33 +427,6 @@ class LiveController extends ChangeNotifier {
       );
     }
     return api.fetchChannels(key, _cookie());
-  }
-
-  Future<List<LiveChannelEntry>> _localChannels(String key) async {
-    final local = _local;
-    LiveSourceEntry? source;
-    for (final candidate in local?.sources() ?? const <LiveSourceEntry>[]) {
-      if (candidate.key == key) {
-        source = candidate;
-        break;
-      }
-    }
-    if (local == null || source == null) {
-      throw StateError('直播源 $key 已不在当前订阅中');
-    }
-    final body = await local.fetchContent(source.url);
-    final parsed = parseLiveM3U(body);
-    return [
-      for (final entry in m3uChannelsToContract(parsed))
-        LiveChannelEntry(
-          id: entry['id'] ?? '',
-          tvgId: entry['tvgId'] ?? '',
-          name: entry['name'] ?? '',
-          logo: entry['logo'] ?? '',
-          group: entry['group'] ?? '',
-          url: entry['url'] ?? '',
-        ),
-    ];
   }
 
   /// 选台：预检成功才替换画面；快速切台只接受最后请求；失败保留旧画面。
@@ -535,8 +483,7 @@ class LiveController extends ChangeNotifier {
       Future<Duration?>? preparing;
       final base = proxyBaseResolver?.call();
       final transport = hlsTransport;
-      if (!localMode &&
-          api != null &&
+      if (api != null &&
           base != null &&
           transport != null &&
           kind == LiveStreamKind.m3u8 &&
@@ -567,6 +514,8 @@ class LiveController extends ChangeNotifier {
         await adapter.release();
         return;
       }
+      await volume.restore(adapter);
+      if (tuneSeq != _tuneSeq || _disposed) return;
       await adapter.play();
       if (tuneSeq != _tuneSeq || _disposed) return;
       // 预检与首帧都成功才提交当前台。
@@ -610,18 +559,13 @@ class LiveController extends ChangeNotifier {
   }
 
   Future<LiveStreamKind> _probe(LiveChannelEntry channel) async {
-    if (localMode || api == null) {
-      // 本地模式无服务器预检：按地址后缀判定媒体路径，全部直连。
-      return channel.url.contains('.m3u8')
-          ? LiveStreamKind.m3u8
-          : LiveStreamKind.unknown;
-    }
-    return api!.precheck(channel.url, _selectedSource, _cookie());
+    final client = api;
+    if (client == null) throw StateError("站点未连接");
+    return client.precheck(channel.url, _selectedSource, _cookie());
   }
 
-  /// 媒体路径：站点模式 m3u8 走代理（不带 Cookie），其余直连；本地模式直连。
   Uri _mediaUrl(LiveChannelEntry channel, LiveStreamKind kind) {
-    if (localMode || api == null) return Uri.parse(channel.url);
+    if (api == null) return Uri.parse(channel.url);
     final base = proxyBaseResolver?.call();
     if (base == null) return Uri.parse(channel.url);
     return api!.mediaUrl(base, channel.url, kind, _selectedSource);
@@ -630,7 +574,7 @@ class LiveController extends ChangeNotifier {
   /// 节目单独立加载：缺失仍播放。
   Future<void> loadEpg(LiveChannelEntry channel) async {
     final epgSeq = ++_epgSeq;
-    if (localMode || api == null || channel.tvgId.isEmpty) {
+    if (api == null || channel.tvgId.isEmpty) {
       if (!_disposed) {
         _epg = const <EpgProgramEntry>[];
         notifyListeners();
@@ -800,23 +744,4 @@ class LiveController extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
-}
-
-/// 传输层转发给本地 M3U 拉取（供 app.dart 组装 LocalLiveResolver）。
-Future<String> fetchLiveM3UContent(ApiTransport transport, String url) async {
-  final response = await transport.send(
-    ApiRequest(
-      method: 'GET',
-      url: Uri.parse(url),
-      headers: const <String, String>{'Accept': '*/*'},
-    ),
-  );
-  if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw ApiException(
-      kind: ApiFailureKind.http,
-      status: response.statusCode,
-      message: '直播源拉取失败：HTTP ${response.statusCode}',
-    );
-  }
-  return response.body;
 }

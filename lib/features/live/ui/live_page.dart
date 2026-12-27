@@ -39,14 +39,28 @@ class _LivePageState extends State<LivePage> {
   bool _immersiveOpen = false;
   bool _autoEnteredLandscape = false;
 
-  Future<void> _openImmersive() async {
+  bool _followingRotation = false;
+
+  void _followRotation(bool enabled) {
+    if (_followingRotation == enabled) return;
+    _followingRotation = enabled;
+    final platform = widget.immersivePlatform;
+    if (platform is AndroidImmersivePlatform) {
+      unawaited(platform.followLiveRotation(enabled));
+    }
+  }
+
+  Future<void> _openImmersive({bool automatic = false}) async {
     final controller = widget.controller;
     if (_immersiveOpen || controller.currentChannel == null) return;
     _immersiveOpen = true;
+    _autoEnteredLandscape = true;
     try {
       await ImmersivePlayback.open(
         context,
         ImmersivePlayback(
+          playerVolume: controller.volume,
+          followRotation: automatic,
           output: output,
           listenable: Listenable.merge([
             controller,
@@ -71,7 +85,7 @@ class _LivePageState extends State<LivePage> {
         ),
       );
     } finally {
-      _immersiveOpen = false;
+      if (mounted) setState(() => _immersiveOpen = false);
     }
   }
 
@@ -85,6 +99,7 @@ class _LivePageState extends State<LivePage> {
     super.initState();
     output.addListener(_onChanged);
     widget.controller.addListener(_onChanged);
+    _followRotation(widget.autoFullscreen && widget.controller.inPlayback);
     // 避免构建期同步 notify 触发 setState 断言。
     scheduleMicrotask(() {
       if (!mounted) return;
@@ -95,7 +110,14 @@ class _LivePageState extends State<LivePage> {
   }
 
   @override
+  void didUpdateWidget(LivePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _followRotation(widget.autoFullscreen && widget.controller.inPlayback);
+  }
+
+  @override
   void dispose() {
+    _followRotation(false);
     widget.controller.removeListener(_onChanged);
     output.dispose();
     super.dispose();
@@ -103,6 +125,7 @@ class _LivePageState extends State<LivePage> {
 
   void _onChanged() {
     final c = widget.controller;
+    _followRotation(widget.autoFullscreen && c.inPlayback);
     if (c.currentChannel != null) {
       _lastId = c.currentChannel!.id;
       _lastSource = c.selectedSource;
@@ -121,20 +144,24 @@ class _LivePageState extends State<LivePage> {
     }
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
-    if (!_immersiveOpen && !landscape) _autoEnteredLandscape = false;
+    if (!_immersiveOpen &&
+        (!landscape || !controller.inPlayback || !widget.autoFullscreen)) {
+      _autoEnteredLandscape = false;
+    }
     if (widget.autoFullscreen &&
         landscape &&
         !_immersiveOpen &&
         !_autoEnteredLandscape &&
-        controller.phase == LivePhase.playing) {
-      _autoEnteredLandscape = true;
+        controller.phase == LivePhase.playing &&
+        ModalRoute.isCurrentOf(context) == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
             widget.autoFullscreen &&
-            ModalRoute.isCurrentOf(context) != false &&
+            !output.pip &&
+            ModalRoute.isCurrentOf(context) == true &&
             MediaQuery.orientationOf(context) == Orientation.landscape &&
             controller.phase == LivePhase.playing) {
-          unawaited(_openImmersive());
+          unawaited(_openImmersive(automatic: true));
         }
       });
     }

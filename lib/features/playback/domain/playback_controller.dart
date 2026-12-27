@@ -6,7 +6,6 @@ import '../../../core/network/api_failure.dart';
 import '../../profile/data/personal_models.dart';
 import '../../profile/domain/personal_controller.dart';
 import '../data/detail_api.dart';
-import '../data/local_detail.dart';
 import '../data/media_player_adapter.dart';
 import '../data/playback_models.dart';
 import 'playback_preferences_controller.dart';
@@ -105,6 +104,7 @@ class PlaybackController extends ChangeNotifier {
   }
 
   MediaPlayerAdapter? _adapter;
+  late final volume = PlaybackVolume(() => _adapter);
   StreamSubscription<PlaybackTick>? _tickSub;
   StreamSubscription<MediaFailure>? _failureSub;
   Timer? _autosaveTimer;
@@ -200,15 +200,6 @@ class PlaybackController extends ChangeNotifier {
       _phase = PlaybackPhase.failed;
       _error = _authError(error);
       if (error.isUnauthorized) onUnauthorized?.call();
-      notifyListeners();
-      return;
-    } on LocalDetailException catch (error) {
-      if (seq != _seq || _disposed) return;
-      _phase = PlaybackPhase.failed;
-      _error = PlaybackError(
-        kind: PlaybackErrorKind.emptySource,
-        message: error.message,
-      );
       notifyListeners();
       return;
     } on Object catch (error) {
@@ -436,6 +427,8 @@ class PlaybackController extends ChangeNotifier {
       _duration = duration;
       await _applyOpeningPosition(adapter, duration, resumeAt);
       if (seq != _seq || _disposed) return;
+      await volume.restore(adapter);
+      if (seq != _seq || _disposed) return;
       await adapter.setSpeed(speed);
       if (seq != _seq || _disposed) return;
       await adapter.play();
@@ -634,7 +627,25 @@ class PlaybackController extends ChangeNotifier {
       return false;
     }
     final ok = await personal.setSkipConfig(media.key, config);
-    if (!_disposed && identical(media, _media)) notifyListeners();
+    if (!_disposed && identical(media, _media)) {
+      // 标记片尾时已在跳过区间，本次播放仍允许继续看到结尾。
+      if (ok && duration != null) {
+        final start = _outroStart(duration);
+        _holdOutroAfterSeek = start != null && _position >= start;
+      }
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  Future<bool> deleteSkipConfiguration() async {
+    final media = _media;
+    if (_disposed || media == null || _switching) return false;
+    final ok = await personal.removeSkipConfig(media.key);
+    if (!_disposed && identical(media, _media)) {
+      if (ok) _holdOutroAfterSeek = false;
+      notifyListeners();
+    }
     return ok;
   }
 
@@ -679,6 +690,8 @@ class PlaybackController extends ChangeNotifier {
           ? _position
           : Duration.zero;
       if (carried > Duration.zero) await adapter.seekTo(carried);
+      if (!isCurrent()) return;
+      await volume.restore(adapter);
       if (!isCurrent()) return;
       await adapter.setSpeed(speed);
       if (!isCurrent()) return;

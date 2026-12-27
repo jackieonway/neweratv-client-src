@@ -9,6 +9,7 @@ import 'package:neweratv/features/playback/data/media_player_adapter.dart';
 import 'package:neweratv/features/playback/data/playback_preferences.dart';
 import 'package:neweratv/features/playback/domain/playback_preferences_controller.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 import '../support/ui_capture.dart';
 
@@ -21,7 +22,7 @@ class _Schedule extends LiveController {
   _Schedule({
     required super.adapterFactory,
     required super.cookieResolver,
-    required super.localResolver,
+    required super.api,
   });
   // 仅为界面夹具提供冻结原因；实际重连次数与重试由控制器驱动。
   @override
@@ -74,27 +75,8 @@ void main() {
             return a;
           },
           cookieResolver: () => null,
-          localResolver: LocalLiveResolver(
-            sources: () => [
-              const LiveSourceEntry(
-                key: 'main',
-                name: '中国频道',
-                url: 'https://example.invalid/main',
-              ),
-              const LiveSourceEntry(
-                key: 'other',
-                name: '备用',
-                url: 'https://example.invalid/other',
-              ),
-            ],
-            fetchContent: (url) async =>
-                '#EXTM3U\n${[for (final (i, n) in names.indexed) '#EXTINF:-1 group-title="${n.startsWith('CCTV')
-                      ? '央视'
-                      : n == 'CGTN'
-                      ? '国际'
-                      : '卫视'}",${url.endsWith('other') ? '备用' : ''}$n\nhttps://example.invalid/$i.m3u8'].join('\n')}',
-          ),
-        )..bind(localMode: true);
+          api: previewChannels(names, international: true),
+        );
         addTearDown(controller.dispose);
         final pref = PlaybackPreferencesController(
           repository: InMemoryPlaybackPreferencesRepository(),
@@ -137,6 +119,18 @@ void main() {
         }
         expect(find.byTooltip('退出全屏'), findsOneWidget);
         await captureUi(t, key, 'fullscreen/tvfull-$name');
+        await tap(find.byTooltip('音量'));
+        final volume = find.byKey(const ValueKey('fullscreen-volume'));
+        await t.drag(volume, const Offset(0, 40));
+        await t.pumpAndSettle();
+        expect(adapters.single.volume, lessThan(.5));
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        expect(volume, findsNothing);
+        await tap(find.text('频道').first);
+        expect(find.byTooltip('刷新'), findsWidgets);
+        await captureUi(t, key, 'live_viewer/channels-$name');
+        await tap(find.byTooltip('关闭'));
         await tap(find.byTooltip('退出全屏'));
         await t.pump(const Duration(milliseconds: 500));
         await t.pumpAndSettle();
@@ -148,10 +142,8 @@ void main() {
         await tap(find.byKey(const ValueKey('live-source-picker')));
         await captureUi(t, key, 'live_viewer/providers-$name');
         await tap(find.byTooltip('关闭'));
-        await tap(find.text('频道').first);
-        expect(find.byTooltip('刷新'), findsNWidgets(2));
-        await captureUi(t, key, 'live_viewer/channels-$name');
-        await tap(find.byTooltip('关闭'));
+        expect(find.text('频道'), findsNothing);
+        expect(find.text('节目单'), findsOneWidget);
         await tap(find.byTooltip('播放设置'));
         await captureUi(t, key, 'live_viewer/liveprefs-$name');
         await tap(find.text('画面比例'));
@@ -162,6 +154,8 @@ void main() {
         await tap(find.text('适应屏幕'));
         expect(adapters.single.released, false);
         await tap(find.byTooltip('关闭'));
+        await t.ensureVisible(find.byKey(const ValueKey('live-guide')));
+        await t.pumpAndSettle();
         await tap(find.byKey(const ValueKey('live-guide')));
         await snap('guide');
         expect(find.text('今日节目单'), findsOneWidget);

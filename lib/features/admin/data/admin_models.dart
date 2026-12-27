@@ -51,7 +51,7 @@ const List<AdminTabKey> kAdminPermissionKeys = <AdminTabKey>[
 /// 按角色与管理员权限过滤可见的后台菜单。
 /// owner 全量可见；admin 在权限列表非空时只显示被授权项
 /// （空 = 全部允许，兼容旧数据；全选同样视作非专属页全量）；
-/// 本地模式与普通用户返回空（不可进）。
+/// 普通用户返回空（不可进）。
 List<AdminTabKey> visibleAdminTabs(UserRole role, List<String> permissions) {
   if (role == UserRole.owner) return AdminTabKey.values;
   if (role != UserRole.admin) return const <AdminTabKey>[];

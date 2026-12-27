@@ -126,6 +126,9 @@ class DesktopLiveAdapter extends TransportStreamAdapter {
   }
 
   @override
+  Future<void> setVolume(double level) => _player.setVolume(level * 100);
+
+  @override
   Future<void> play() => _player.play();
 
   @override

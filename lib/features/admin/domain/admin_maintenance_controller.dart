@@ -345,11 +345,7 @@ class AdminMaintenanceController extends ChangeNotifier {
   Future<List<File>> _defaultPersonalFiles() async {
     try {
       final directory = await getApplicationSupportDirectory();
-      const names = <String>[
-        'personal_data.json',
-        'local_space.json',
-        'playback_preferences.json',
-      ];
+      const names = <String>['personal_data.json', 'playback_preferences.json'];
       return names
           .map(
             (name) => File('${directory.path}${Platform.pathSeparator}$name'),

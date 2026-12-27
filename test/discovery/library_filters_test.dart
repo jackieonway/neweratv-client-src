@@ -159,8 +159,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byTooltip('筛选：科幻 · 2024 · 日本 · 评分'), findsOneWidget);
         expect(find.text('示例影片'), findsOneWidget);
-        expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget);
-        expect(find.byType(Image), findsNothing);
+        expect(
+          find.image(const AssetImage('assets/brand/dawn-mark.png')),
+          findsOneWidget,
+        );
+
         expect(
           transport.requests.last.url.queryParameters,
           containsPair('region', '日本'),

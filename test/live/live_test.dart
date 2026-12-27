@@ -7,7 +7,7 @@ import 'package:neweratv/core/network/api_transport.dart';
 import 'package:neweratv/core/theme/app_theme.dart';
 import 'package:neweratv/features/live/data/live_api.dart';
 import 'package:neweratv/features/live/data/live_models.dart';
-import 'package:neweratv/features/live/data/local_live.dart';
+
 import 'package:neweratv/features/live/domain/live_controller.dart';
 import 'package:neweratv/features/live/ui/live_page.dart';
 import 'package:neweratv/features/live/ui/live_playback_back_scope.dart';
@@ -17,6 +17,7 @@ import 'package:neweratv/features/profile/data/personal_models.dart';
 import 'package:neweratv/features/profile/data/personal_repository.dart';
 import 'package:neweratv/features/profile/domain/personal_controller.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/fake_transport.dart' show FakeTransport;
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 import '../support/session_fixtures.dart';
@@ -45,16 +46,6 @@ const String _epgJson =
 const String _epgEmptyJson =
     '{"success":true,"data":{"tvgId":"cctv1","source":"live1","epgUrl":"",'
     '"programs":[]}}';
-
-const String _m3uBody =
-    '#EXTM3U url-tvg="https://epg.example/e.xml"\n'
-    '#EXTINF:-1 tvg-id="cctv1" tvg-logo="https://logo/cctv1.png" '
-    'group-title="央视",CCTV-1\n'
-    'https://cdn.local/cctv1.m3u8\n'
-    '#EXTINF:-1 group-title="卫视",CCTV-2\n'
-    'https://cdn.local/cctv2.flv\n'
-    '#EXTINF:-1 group-title="卫视",CCTV-DUP\n'
-    'https://cdn.local/cctv1.m3u8\n';
 
 class _SurfaceAdapter extends FakeMediaAdapter {
   @override
@@ -125,8 +116,13 @@ class _LiveTransport implements ApiTransport {
   }
 }
 
-LiveSourceEntry _sourceEntry(String key, String name, String url) =>
-    LiveSourceEntry(key: key, name: name, url: url);
+List<Map<String, String>> _channels(String source) {
+  final prefix = source == 'other' ? '备用' : 'CCTV';
+  return [
+    fixtureChannel('$prefix-1', group: '央视', tvgId: 'cctv1'),
+    fixtureChannel('$prefix-2', id: '2', group: '卫视'),
+  ];
+}
 
 void main() {
   test('直播列表兼容旧嵌套结构并区分缺失与空数组', () async {
@@ -139,48 +135,6 @@ void main() {
       api.fetchChannels('live1', null),
       throwsA(isA<ApiException>()),
     );
-  });
-  group('M3U 解析（本地直播）', () {
-    test('解析 #EXTINF 属性、频道名与 url-tvg', () {
-      final parsed = parseLiveM3U(_m3uBody);
-      expect(parsed.epgUrl, 'https://epg.example/e.xml');
-      // 重复 URL 已在解析阶段去重：CCTV-DUP 不再出现。
-      expect(parsed.channels, hasLength(2));
-      expect(parsed.channels[0].name, 'CCTV-1');
-      expect(parsed.channels[0].tvgId, 'cctv1');
-      expect(parsed.channels[0].logo, 'https://logo/cctv1.png');
-      expect(parsed.channels[0].group, '央视');
-      expect(parsed.channels[1].group, '卫视');
-    });
-
-    test('重复 URL 去重且保持首次出现顺序', () {
-      final parsed = parseLiveM3U(_m3uBody);
-      final urls = parsed.channels.map((c) => c.url).toList();
-      expect(urls, [
-        'https://cdn.local/cctv1.m3u8',
-        'https://cdn.local/cctv2.flv',
-      ]);
-    });
-
-    test('无名称或无 URL 的条目跳过', () {
-      const body =
-          '#EXTM3U\n'
-          '#EXTINF:-1,无名条目\n'
-          '#EXTINF:-1 缺逗号\n'
-          'https://cdn/a.m3u8\n'
-          'https://cdn/b.m3u8\n';
-      final parsed = parseLiveM3U(body);
-      expect(parsed.channels, hasLength(1));
-      expect(parsed.channels.single.name, '无名条目');
-    });
-
-    test('m3uChannelsToContract 用序号作 id', () {
-      final contract = m3uChannelsToContract(parseLiveM3U(_m3uBody));
-      expect(contract[0]['id'], '1');
-      expect(contract[0]['tvgId'], 'cctv1');
-      expect(contract[1]['id'], '2');
-      expect(contract[1]['url'], 'https://cdn.local/cctv2.flv');
-    });
   });
 
   group('LiveApi 契约（/api/live/*）', () {
@@ -616,75 +570,6 @@ void main() {
     });
   });
 
-  group('LiveController 本地模式', () {
-    LiveController localController({
-      required List<LiveSourceEntry> sources,
-      required List<FakeMediaAdapter> adapters,
-      required List<String> fetches,
-      PersonalController? personal,
-    }) {
-      return LiveController(
-        adapterFactory: () {
-          final adapter = FakeMediaAdapter();
-          adapters.add(adapter);
-          return adapter;
-        },
-        personal: personal,
-        cookieResolver: () => null,
-        localResolver: LocalLiveResolver(
-          sources: () => sources,
-          fetchContent: (url) async {
-            fetches.add(url);
-            return _m3uBody;
-          },
-        ),
-        proxyBaseResolver: () => Uri.parse('https://qa.example'),
-      )..bind(localMode: true);
-    }
-
-    test('本地模式解析订阅 M3U：直连原始 URL 不走代理', () async {
-      final adapters = <FakeMediaAdapter>[];
-      final fetches = <String>[];
-      final controller = localController(
-        sources: [_sourceEntry('dsl', '订阅源', 'https://sub.example/live.m3u')],
-        adapters: adapters,
-        fetches: fetches,
-      );
-      await controller.loadSources();
-      expect(controller.phase, LivePhase.ready);
-      expect(controller.selectedSource, 'dsl');
-      // 重复 URL 已去重：CCTV-1、CCTV-2。
-      expect(controller.channels.map((c) => c.name).toList(), [
-        'CCTV-1',
-        'CCTV-2',
-      ]);
-      expect(controller.groups.keys.toList(), ['央视', '卫视']);
-
-      await controller.tune(controller.channels.first);
-      expect(controller.phase, LivePhase.playing);
-      expect(fetches, ['https://sub.example/live.m3u']);
-      // 本地模式直连，即使给了 proxyBaseResolver 也不走代理。
-      expect(adapters.single.prepared.single, 'https://cdn.local/cctv1.m3u8');
-    });
-
-    test('本地模式不请求任何 /api/live/* 路径', () async {
-      final adapters = <FakeMediaAdapter>[];
-      final fetches = <String>[];
-      final controller = localController(
-        sources: [_sourceEntry('dsl', '订阅源', 'https://sub.example/live.m3u')],
-        adapters: adapters,
-        fetches: fetches,
-      );
-      await controller.loadSources();
-      await controller.tune(controller.channels.first);
-      await pumpEventQueue();
-      // 控制器不持有 transport；这里验证未发起站点预检与节目单请求
-      // 由「prepared URL 为原始地址、无 epg 数据」间接保证。
-      expect(controller.epg, isEmpty);
-      expect(controller.message, isNull);
-    });
-  });
-
   group('直播持续播放', () {
     const offline = MediaFailure(
       kind: MediaFailureKind.network,
@@ -846,16 +731,11 @@ void main() {
           return adapter;
         },
         cookieResolver: () => null,
-        localResolver: LocalLiveResolver(
-          sources: () => [
-            _sourceEntry('main', '来源一', 'https://sub.example/one.m3u'),
-            _sourceEntry('other', '来源二', 'https://sub.example/two.m3u'),
-          ],
-          fetchContent: (url) async => url.contains('two.m3u')
-              ? _m3uBody.replaceAll('CCTV-', '备用-')
-              : _m3uBody,
+        api: liveApi(
+          sources: const {'main': '来源一', 'other': '来源二'},
+          channels: _channels,
         ),
-      )..bind(localMode: true);
+      );
       addTearDown(controller.dispose);
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -894,14 +774,11 @@ void main() {
         expect(frameSize.width / frameSize.height, closeTo(16 / 9, .01));
         final list = find.byKey(const PageStorageKey<String>('live-channels'));
         if (size.width > size.height) {
-          final guide = find.byKey(const ValueKey('live-guide')).hitTestable();
+          final guide = find.byKey(const ValueKey('live-guide'));
           expect(guide, findsOneWidget);
           expect(
             tester.getTopLeft(guide).dy,
-            inInclusiveRange(
-              tester.getTopLeft(frame).dy,
-              tester.getBottomLeft(frame).dy - 44,
-            ),
+            greaterThanOrEqualTo(tester.getBottomLeft(frame).dy),
           );
           final listWidth = tester.getSize(list).width;
           expect(
@@ -941,15 +818,14 @@ void main() {
           prepareError: prepared++ == 0 ? MediaFailureException(failure) : null,
         ),
         cookieResolver: () => null,
-        localResolver: LocalLiveResolver(
-          sources: () => [
-            _sourceEntry('sample', '来源', 'https://test.example/list'),
+        api: liveApi(
+          sources: const {'sample': '来源'},
+          channels: (source) => [
+            ..._channels(source),
+            fixtureChannel('CCTV-1 备线', id: '3', group: '央视', tvgId: 'cctv1'),
           ],
-          fetchContent: (_) async =>
-              '$_m3uBody#EXTINF:-1 tvg-id="cctv1" group-title="央视",CCTV-1 备线\n'
-              'https://cdn.local/cctv1-alt.m3u8\n',
         ),
-      )..bind(localMode: true);
+      );
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
@@ -991,13 +867,8 @@ void main() {
                   : null,
             ),
             cookieResolver: () => null,
-            localResolver: LocalLiveResolver(
-              sources: () => [
-                _sourceEntry('dsl', '订阅源', 'https://sub.example/live.m3u'),
-              ],
-              fetchContent: (_) async => _m3uBody,
-            ),
-          )..bind(localMode: true);
+            api: liveApi(channels: _channels),
+          );
           addTearDown(controller.dispose);
           await tester.pumpWidget(
             MaterialApp(
@@ -1035,7 +906,7 @@ void main() {
           addTearDown(() => tester.binding.setSurfaceSize(null));
           var lobbyBacks = 0;
           final adapters = <FakeMediaAdapter>[];
-          final fetches = <String>[];
+
           final personal = PersonalController(
             repository: InMemoryPersonalRepository(),
             spaceKey: 'local',
@@ -1049,16 +920,8 @@ void main() {
             },
             personal: personal,
             cookieResolver: () => null,
-            localResolver: LocalLiveResolver(
-              sources: () => [
-                _sourceEntry('dsl', '订阅源', 'https://sub.example/live.m3u'),
-              ],
-              fetchContent: (url) async {
-                fetches.add(url);
-                return _m3uBody;
-              },
-            ),
-          )..bind(localMode: true);
+            api: liveApi(channels: _channels),
+          );
 
           addTearDown(controller.dispose);
           addTearDown(personal.dispose);
@@ -1101,6 +964,8 @@ void main() {
             find.byKey(const ValueKey('live-transfer-rate')),
             findsNothing,
           );
+          await tester.ensureVisible(find.byKey(const ValueKey('live-guide')));
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('live-guide')));
           await tester.pumpAndSettle();
           expect(find.text('该频道暂无节目单'), findsOneWidget);
@@ -1111,10 +976,14 @@ void main() {
           expect(controller.currentChannel?.name, 'CCTV-1');
           expect(adapters.single.released, isFalse);
 
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('live-favorite')),
+          );
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('live-favorite')));
           await tester.pumpAndSettle();
           expect(
-            personal.snapshot?.favorites.containsKey('live:dsl+1'),
+            personal.snapshot?.favorites.containsKey('live:main+1'),
             isTrue,
           );
 

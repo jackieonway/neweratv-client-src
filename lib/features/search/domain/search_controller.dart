@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/network/api_transport.dart';
-import '../../local/data/local_models.dart';
-import '../data/local_search.dart';
 import '../data/search_api.dart';
 import '../data/search_models.dart';
 
@@ -46,20 +44,11 @@ class SourceSearchState {
 }
 
 class SearchCoordinator extends ChangeNotifier {
-  SearchCoordinator({
-    this.localClient,
-    required List<LocalSearchSource> Function() sourcesResolver,
-    required String? Function() cookieResolver,
-  }) : _localSources = sourcesResolver,
-       _cookie = cookieResolver;
+  SearchCoordinator({required String? Function() cookieResolver})
+    : _cookie = cookieResolver;
 
-  final LocalSearchClient? localClient;
-  final List<LocalSearchSource> Function() _localSources;
   final String? Function() _cookie;
 
-  bool localMode = false;
-
-  /// 站点搜索 API；本地模式必须为 null，禁止访问站点私有接口。
   SearchApi? siteApi;
 
   SearchPhase _phase = SearchPhase.idle;
@@ -175,7 +164,7 @@ class SearchCoordinator extends ChangeNotifier {
   Future<List<SearchSuggestion>> loadSuggestions(String text) async {
     final request = ++_suggestionRequest;
     final api = siteApi;
-    if (localMode || api == null || text.trim().isEmpty) {
+    if (api == null || text.trim().isEmpty) {
       _suggestions = const <SearchSuggestion>[];
       notifyListeners();
       return _suggestions;
@@ -215,10 +204,6 @@ class SearchCoordinator extends ChangeNotifier {
     _phase = SearchPhase.loading;
     notifyListeners();
 
-    if (localMode) {
-      await _runLocalSearch(query, seq);
-      return;
-    }
     final api = siteApi;
     if (api == null) {
       _phase = SearchPhase.failed;
@@ -227,50 +212,6 @@ class SearchCoordinator extends ChangeNotifier {
       return;
     }
     await _runSiteSearch(api, seq, token);
-  }
-
-  Future<void> _runLocalSearch(String query, int seq) async {
-    final client = localClient;
-    final sites = _localSources();
-    if (client == null || sites.isEmpty) {
-      _phase = SearchPhase.done;
-      _outcome = _totalSources == 0 ? SearchOutcome.noSources : _outcome;
-      notifyListeners();
-      return;
-    }
-    _totalSources = sites.length;
-    for (final site in sites) {
-      _sources[site.key] = SourceSearchState(
-        source: site.key,
-        sourceName: site.name,
-        loading: true,
-      );
-    }
-    _phase = SearchPhase.streaming;
-    notifyListeners();
-
-    await Future.wait(<Future<void>>[
-      for (final site in sites)
-        client
-            .searchSource(site, query)
-            .then((results) {
-              if (seq != _seq) return;
-              _sources[site.key] = _sources[site.key]!.copyWith(
-                results: results,
-                loading: false,
-              );
-              _seenTotal += results.length;
-            })
-            .catchError((Object error) {
-              if (seq != _seq) return;
-              _sources[site.key] = _sources[site.key]!.copyWith(
-                error: error.toString(),
-                loading: false,
-              );
-            }),
-    ]);
-    if (seq != _seq) return;
-    _finish();
   }
 
   Future<void> _runSiteSearch(SearchApi api, int seq, CancelToken token) async {
@@ -335,7 +276,6 @@ class SearchCoordinator extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 单源重试：站点模式走 /api/search/one；本地模式重查该源。
   /// 已有结果保留，仅更新目标源。
   Future<void> retrySource(String sourceId) async {
     final seq = ++_seq;
@@ -345,52 +285,24 @@ class SearchCoordinator extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (localMode) {
-        final client = localClient;
-        LocalSearchSource? site;
-        for (final candidate in _localSources()) {
-          if (candidate.key == sourceId) {
-            site = candidate;
-            break;
-          }
-        }
-        if (client == null || site == null) {
-          _sources[sourceId] = SourceSearchState(
-            source: existing.source,
-            sourceName: existing.sourceName,
-            results: existing.results,
-            error: '本地来源不可用',
-          );
-          notifyListeners();
-          return;
-        }
-        final results = await client.searchSource(site, _query);
-        if (seq != _seq) return;
+      final api = siteApi;
+      if (api == null) return;
+      final results = await api.retryOne(_query, sourceId, _cookie());
+      if (seq != _seq) return;
+      if (results == null) {
+        // search_one 404/无结果：保留原结果但标记失败，不吞已有结果。
+        _sources[sourceId] = SourceSearchState(
+          source: existing.source,
+          sourceName: existing.sourceName,
+          results: existing.results,
+          error: '来源未返回结果',
+        );
+      } else {
         _sources[sourceId] = SourceSearchState(
           source: existing.source,
           sourceName: existing.sourceName,
           results: results,
         );
-      } else {
-        final api = siteApi;
-        if (api == null) return;
-        final results = await api.retryOne(_query, sourceId, _cookie());
-        if (seq != _seq) return;
-        if (results == null) {
-          // search_one 404/无结果：保留原结果但标记失败，不吞已有结果。
-          _sources[sourceId] = SourceSearchState(
-            source: existing.source,
-            sourceName: existing.sourceName,
-            results: existing.results,
-            error: '来源未返回结果',
-          );
-        } else {
-          _sources[sourceId] = SourceSearchState(
-            source: existing.source,
-            sourceName: existing.sourceName,
-            results: results,
-          );
-        }
       }
     } on Object catch (error) {
       if (seq != _seq) return;

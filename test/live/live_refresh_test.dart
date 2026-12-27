@@ -1,35 +1,27 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:neweratv/features/live/data/live_models.dart';
 import 'package:neweratv/features/live/domain/live_controller.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 
 void main() {
-  String list(String tag) =>
-      '#EXTM3U\n#EXTINF:-1,$tag\nhttps://example.invalid/$tag.m3u8';
+  List<Map<String, String>> list(String tag) => [fixtureChannel(tag)];
   late LiveController c;
   late FakeMediaAdapter adapter;
-  late Future<String> Function() load;
+  late Future<List<Map<String, String>>> Function() load;
   setUp(() async {
     load = () async => list('A');
     adapter = FakeMediaAdapter();
     c = LiveController(
       adapterFactory: () => adapter,
       cookieResolver: () => null,
-      localResolver: LocalLiveResolver(
-        sources: () => [
-          for (final key in ['one', 'two'])
-            LiveSourceEntry(
-              key: key,
-              name: key,
-              url: 'https://example.invalid/$key',
-            ),
-        ],
-        fetchContent: (_) => load(),
+      api: liveApi(
+        sources: const {'one': 'one', 'two': 'two'},
+        channels: (_) => load(),
       ),
-    )..bind(localMode: true);
+    );
     await c.loadSources();
     await c.tune(c.channels.first);
   });
@@ -44,7 +36,7 @@ void main() {
     await c.pause();
     load = () async => throw StateError('offline');
     expect(await c.refreshChannels(), false);
-    load = () async => '#EXTM3U';
+    load = () async => [];
     expect(await c.refreshChannels(), false);
     expect(c.channels.single.name, 'B');
     expect(c.currentChannel, same(channel));
@@ -53,7 +45,7 @@ void main() {
   });
   for (final action in ['refresh', 'switch', 'stop', 'reset']) {
     test('丢弃迟到的刷新：$action', () async {
-      final old = Completer<String>();
+      final old = Completer<List<Map<String, String>>>();
       load = () => old.future;
       final pending = c.refreshChannels();
       load = () async => list('B');
@@ -65,7 +57,7 @@ void main() {
         case 'stop':
           await c.stop();
         case 'reset':
-          c.bind(localMode: true, reset: true);
+          c.reset();
       }
       old.complete(list('late'));
       expect(await pending, isNull);

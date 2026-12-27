@@ -3,12 +3,10 @@ import '../../profile/data/personal_models.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/player_v2.dart';
-import '../../../core/widgets/player_sheet.dart';
 import '../../discovery/domain/discovery_controller.dart';
 import '../data/playback_models.dart';
 import '../domain/playback_controller.dart';
 import 'vod_recommendations.dart';
-import 'vod_skip_settings.dart';
 
 class VodInfo extends StatefulWidget {
   const VodInfo({
@@ -93,37 +91,21 @@ class _VodInfoState extends State<VodInfo> {
           Row(
             children: [
               Expanded(
-                child: InkWell(
-                  onTap: () => showPlayerSheet<void>(
-                    context,
-                    '影片资料',
-                    VodAbout(c, widget.discovery),
-                  ),
-                  child: SizedBox(
-                    height: 44,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            m.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.ink,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 22,
-                            ),
-                          ),
-                        ),
-                        Icon(Icons.chevron_right, color: p.ink, size: 20),
-                      ],
-                    ),
+                child: Text(
+                  widget.detail ? '影片简介' : m.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.ink,
+                    fontWeight: FontWeight.bold,
+                    fontSize: widget.detail ? 19 : 22,
                   ),
                 ),
               ),
-              VodFavorite(controller: c, media: m),
+              if (!widget.detail) VodFavorite(controller: c, media: m),
             ],
           ),
+          if (widget.detail) const SizedBox(height: 6),
           ListenableBuilder(
             listenable: widget.discovery ?? c,
             builder: (context, _) {
@@ -132,19 +114,22 @@ class _VodInfoState extends State<VodInfo> {
                   ? meta?.category ?? ''
                   : m.category;
               final score = m.score.isEmpty ? meta?.rate ?? '' : m.score;
+              final labels = {
+                if (m.year.isNotEmpty) m.year,
+                if (category.isNotEmpty) category,
+                if (m.genres.isNotEmpty) m.genres,
+                if (!widget.detail) '全 ${m.episodeCount} 集',
+              };
               return Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 14,
                 children: [
-                  Text(
-                    [
-                      if (m.year.isNotEmpty) m.year,
-                      if (category.isNotEmpty) category,
-                      '全 ${m.episodeCount} 集',
-                    ].join('　·　'),
-                    style: TextStyle(color: p.muted, fontSize: 13),
-                  ),
-                  if (score.isNotEmpty)
+                  if (labels.isNotEmpty)
+                    Text(
+                      labels.join('　·　'),
+                      style: TextStyle(color: p.muted, fontSize: 13),
+                    ),
+                  if (!widget.detail && score.isNotEmpty)
                     Text(
                       '$score 分',
                       style: TextStyle(
@@ -157,26 +142,15 @@ class _VodInfoState extends State<VodInfo> {
               );
             },
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            children: [
-              VodPill('播放设置', widget.settings, icon: Icons.tune),
-              VodPill('跳过片头片尾', () => openSkip(context, c)),
-            ],
-          ),
+          if (!widget.wide) _Synopsis(text: m.desc, key: ValueKey(m.key)),
+          if (widget.detail) ...[
+            const SizedBox(height: 10),
+            VodPill('播放设置', widget.settings, icon: Icons.tune),
+          ],
           if (c.switching) const LinearProgressIndicator(),
           if (c.switchMessage case final message?)
             Text(message, style: TextStyle(color: p.accent)),
-          if (widget.wide)
-            Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: Text(
-                '${m.episodeTitle(c.selectedEpisode)}　${m.desc}',
-                style: TextStyle(color: p.muted),
-              ),
-            )
-          else ...[
+          if (!widget.wide) ...[
             heading('选集', '${m.episodeCount} 集', '全部', widget.episodes),
             VodEpisodes(
               controller: c,
@@ -202,7 +176,7 @@ class _VodInfoState extends State<VodInfo> {
                         children: [
                           VodPill(
                             m.sourceName.isEmpty ? m.source : m.sourceName,
-                            widget.sources,
+                            null,
                             selected: true,
                           ),
                           for (final t in targets)
@@ -229,10 +203,74 @@ class _VodInfoState extends State<VodInfo> {
               child: VodRecommendations(
                 discovery: widget.discovery!,
                 currentTitle: m.title,
+                year: m.year,
+                category: m.category.isNotEmpty
+                    ? m.category
+                    : widget.discovery?.metadata(m)?.category ?? '',
+                genres: m.genres,
+                doubanId: m.doubanId,
                 beforeSearch: widget.beforeSearch,
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _Synopsis extends StatefulWidget {
+  const _Synopsis({required this.text, super.key});
+  final String text;
+
+  @override
+  State<_Synopsis> createState() => _SynopsisState();
+}
+
+class _SynopsisState extends State<_Synopsis> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PlayerPalette.of(context);
+    final text = widget.text.trim();
+    final style = DefaultTextStyle.of(context).style
+        .copyWith(color: p.muted, fontSize: 14, height: 1.6);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          const lines = 3;
+          final measure = TextPainter(
+            text: TextSpan(text: text, style: style),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: lines,
+          )..layout(maxWidth: bounds.maxWidth);
+          final long = measure.didExceedMaxLines;
+          measure.dispose();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                text.isEmpty ? '暂无简介' : text,
+                style: style,
+                maxLines: _expanded ? null : lines,
+                overflow: _expanded
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+              ),
+              if (long)
+                TextButton(
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  style: TextButton.styleFrom(
+                    foregroundColor: p.accent,
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: Text(_expanded ? '收起简介' : '展开简介'),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -256,7 +294,7 @@ class VodPill extends StatelessWidget {
     final color = selected ? p.accent : p.ink;
     return Semantics(
       selected: selected,
-      button: true,
+      button: action != null,
       child: InkWell(
         onTap: action,
         child: Padding(

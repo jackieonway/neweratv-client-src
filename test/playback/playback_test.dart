@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/network/api_failure.dart';
 import 'package:neweratv/core/network/api_transport.dart';
 import 'package:neweratv/core/theme/app_theme.dart';
-import 'package:neweratv/features/local/data/local_models.dart';
+
 import 'package:neweratv/features/playback/data/detail_api.dart';
-import 'package:neweratv/features/playback/data/local_detail.dart';
+
 import 'package:neweratv/features/playback/data/media_player_adapter.dart';
 import 'package:neweratv/features/playback/data/playback_models.dart';
 import 'package:neweratv/features/playback/data/playback_preferences.dart';
@@ -273,42 +273,6 @@ void main() {
           ),
         ),
       );
-    });
-  });
-
-  // ---------------- 本地拆分契约 ----------------
-
-  group('本地详情拆分契约', () {
-    test('extractEpisodes 取最大 m3u8 组（与后端同契约）', () {
-      final extracted = extractEpisodes(
-        '第1集\$https://a.test/1.m3u8#第2集\$https://a.test/2.m3u8'
-        '\$\$\$超清\$https://b.test/1.m3u8#花絮\$https://b.test/x.mp4',
-      );
-      expect(extracted.episodes, <String>[
-        'https://a.test/1.m3u8',
-        'https://a.test/2.m3u8',
-      ]);
-      expect(extracted.titles, <String>['第1集', '第2集']);
-    });
-
-    test('vod_play_url 为空时从简介兜底抽取 m3u8', () async {
-      final body =
-          '{"list":[{"vod_id":7,"vod_name":"兜底剧","vod_pic":"",'
-          '"vod_year":"2023","vod_play_url":"",'
-          '"vod_content":"播放 \$https://c.test/full.m3u8 更多"}]}';
-      final transport = _CapturingTransport(body: body);
-      final loader = LocalDetailLoader(
-        LocalDetailClient(transport),
-        () => <LocalSearchSource>[
-          LocalSearchSource(
-            key: 's1',
-            name: '源一',
-            api: 'https://src.example/api.php',
-          ),
-        ],
-      );
-      final media = await loader.load(testTarget());
-      expect(media.episodes, <String>['https://c.test/full.m3u8']);
     });
   });
 

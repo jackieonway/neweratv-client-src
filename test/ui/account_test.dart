@@ -189,7 +189,6 @@ void main() {
           onSearch: (q) => query = q,
           controller: session,
           personalController: personal,
-          openSettings: () {},
           openDevices: (_) {},
         );
         await snap('guest', account);
@@ -242,7 +241,10 @@ void main() {
           );
         }
         await snap('me', account, AppDestination.profile);
-        expect(find.text('管理后台'), findsNothing);
+        expect(find.byIcon(Icons.settings_outlined), findsNothing);
+        expect(find.text('账号与站点'), findsOneWidget);
+        expect(find.text('设备管理'), findsOneWidget);
+        expect(find.text('站点管理'), findsNothing);
         Future<void> tapText(String label) async {
           final f = find.text(label);
           await t.ensureVisible(f);
@@ -281,13 +283,17 @@ void main() {
               initial: day ? ThemeMode.light : ThemeMode.dark,
             ),
             preferences: prefs,
-            openAccount: () {},
-            openDevices: (_) {},
           ),
           AppDestination.settings,
         );
+        for (final label in ['账号与站点', '设备管理', '站点管理', '账号与服务', '更多播放设置']) {
+          expect(find.text(label), findsNothing);
+        }
+        for (final label in ['外观', '点播设置', '直播设置', '关于 NewEraTV']) {
+          expect(find.text(label), findsOneWidget);
+        }
         await tapText('关于 NewEraTV');
-        expect(find.text('版本 1.0.0'), findsOneWidget);
+        expect(find.text('版本 1.0.1'), findsOneWidget);
         expect(find.textContaining('电视直播'), findsOneWidget);
         expect(find.byType(AboutDialog), findsNothing);
         expect(find.text('View licenses'), findsNothing);

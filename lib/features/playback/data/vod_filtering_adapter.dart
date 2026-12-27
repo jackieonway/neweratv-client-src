@@ -48,6 +48,9 @@ class VodFilteringAdapter implements MediaPlayerAdapter {
   @override
   Widget? get surface => _inner.surface;
   @override
+  Future<void> setVolume(double level) => _inner.setVolume(level);
+
+  @override
   Future<void> play() => _inner.play();
   @override
   Future<void> pause() => _inner.pause();

@@ -36,7 +36,7 @@ class PlaybackPreferencesController extends ChangeNotifier {
   String? get message => _message;
   bool get isBusy => _busy;
 
-  /// 空间切换：本地模式无 API，站点模式挂 PreferencesApi。
+  /// 切换账号时重新绑定偏好接口。
   void bind({required String nextSpaceKey, PreferencesApi? nextApi}) {
     api = nextApi;
     if (nextSpaceKey == spaceKey) return;

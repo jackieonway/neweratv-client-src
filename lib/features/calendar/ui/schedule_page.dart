@@ -25,17 +25,10 @@ class _SchedulePageState extends State<SchedulePage> {
   int? selected;
   static const ids = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   static const labels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日', '待定'];
-  String time(AnimeCard card) {
-    for (final event in card.events) {
-      final v = event.time;
-      if (v == null || v.isEmpty) continue;
-      final t = DateTime.tryParse(v);
-      if (t == null || !t.isUtc) return v;
-      final d = t.add(const Duration(hours: 8));
-      return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    }
-    return '时间待定';
-  }
+  String? time(AnimeCard card) => card.events
+      .map((event) => broadcastTime(event.time))
+      .nonNulls
+      .firstOrNull;
 
   @override
   Widget build(BuildContext context) {
@@ -238,18 +231,20 @@ class _SchedulePageState extends State<SchedulePage> {
                                                 ),
                                               ),
                                             ),
-                                          Positioned(
-                                            left: 13,
-                                            bottom: 10,
-                                            child: Text(
-                                              i == 7 ? '时间待定' : time(card),
-                                              style: const TextStyle(
-                                                fontSize: 22,
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
+                                          if (i != 7)
+                                            if (time(card) case final hour?)
+                                              Positioned(
+                                                left: 13,
+                                                bottom: 10,
+                                                child: Text(
+                                                  hour,
+                                                  style: const TextStyle(
+                                                    fontSize: 22,
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                          ),
                                         ],
                                       ),
                                     ),

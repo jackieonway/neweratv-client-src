@@ -129,6 +129,17 @@ class VideoPlayerMediaAdapter implements MediaPlayerAdapter {
   }
 
   @override
+  Future<void> setVolume(double level) async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
+      throw const MediaFailureException(
+        MediaFailure(kind: MediaFailureKind.decode, message: '播放器未就绪'),
+      );
+    }
+    await controller.setVolume(level);
+  }
+
+  @override
   Future<void> play() async {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;

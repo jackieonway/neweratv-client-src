@@ -15,8 +15,6 @@ class Spotlight extends StatefulWidget {
     required this.resume,
     required this.search,
     this.connect,
-    this.subscribe,
-    this.local = false,
     this.loading = false,
     this.api,
     this.proxyType = '',
@@ -27,8 +25,8 @@ class Spotlight extends StatefulWidget {
   final PlayRecordEntry? recent;
   final VoidCallback resume;
   final ValueChanged<DiscoveryItem> search;
-  final VoidCallback? connect, subscribe;
-  final bool local, loading;
+  final VoidCallback? connect;
+  final bool loading;
   @override
   State<Spotlight> createState() => _SpotlightState();
 }
@@ -79,6 +77,7 @@ class _SpotlightState extends State<Spotlight> {
             fit: StackFit.expand,
             children: [
               ContentPoster(
+                placeholderAlignment: const Alignment(0, -.7),
                 url: record?.cover ?? item?.poster ?? '',
                 api: widget.api,
                 proxyType: widget.proxyType,

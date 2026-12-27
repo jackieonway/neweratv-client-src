@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/widgets/dawn_layout.dart';
 import '../../playback/ui/vod_info.dart';
 import 'dawn_poster.dart';
+import 'open_content.dart';
 import '../../../core/widgets/state_views.dart';
 import '../domain/discovery_controller.dart';
 import 'discovery_widgets.dart';
@@ -67,25 +68,9 @@ class _LibraryPageState extends State<LibraryPage> {
       return;
     }
     _resolving = true;
-    final site = controller.siteId;
     try {
-      final target = await controller.resolveHome(item);
-      if (!mounted ||
-          site != controller.siteId ||
-          ModalRoute.isCurrentOf(context) == false) {
-        return;
-      }
-      if (target == null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('暂无匹配的播放源')));
-        return;
-      }
-      launch(context, target);
-    } on Exception {
-      if (mounted && site == controller.siteId) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('片源查询失败，请重试')));
-      }
+      final target = await resolveContent(context, controller, item);
+      if (mounted && target != null) launch(context, target);
     } finally {
       _resolving = false;
     }

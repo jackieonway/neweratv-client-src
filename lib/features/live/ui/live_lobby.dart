@@ -386,10 +386,10 @@ class ChannelLogo extends StatelessWidget {
               ),
             ),
           )
-        : Icon(
-            Icons.live_tv_outlined,
-            color: PlayerPalette.of(context).muted,
-            size: 26,
+        : Image.asset(
+            'assets/brand/dawn-mark.png',
+            fit: BoxFit.contain,
+            excludeFromSemantics: true,
           );
     final uri = Uri.tryParse(url);
     return SizedBox(

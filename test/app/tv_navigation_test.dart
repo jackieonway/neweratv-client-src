@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/navigation/tv_navigation.dart';
-import 'package:neweratv/features/live/data/live_models.dart';
 import 'package:neweratv/features/live/domain/live_controller.dart';
 import 'package:neweratv/features/live/ui/live_page.dart';
 import 'package:neweratv/features/playback/ui/video_stage.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 
 Widget tv(Widget child) => MaterialApp(
@@ -110,17 +110,14 @@ void main() {
         return a;
       },
       cookieResolver: () => null,
-      localResolver: LocalLiveResolver(
-        sources: () => [
-          const LiveSourceEntry(
-            key: 'test',
-            name: '测试',
-            url: 'https://example.invalid/tv',
-          ),
+      api: liveApi(
+        sources: const {'test': '测试'},
+        channels: (_) => [
+          fixtureChannel('甲频道'),
+          fixtureChannel('乙频道', id: '2'),
         ],
-        fetchContent: (_) async => '#EXTM3U\n#EXTINF:-1,甲频道\nhttps://example.invalid/1.m3u8\n#EXTINF:-1,乙频道\nhttps://example.invalid/2.m3u8',
       ),
-    )..bind(localMode: true);
+    );
     addTearDown(c.dispose);
     await t.pumpWidget(tv(LivePage(controller: c)));
     await t.pumpAndSettle();

@@ -38,7 +38,7 @@ class PendingWrite {
   );
 }
 
-/// 个人资料按空间隔离持久化。空间键由站点身份或 `local` 组成。
+/// 个人资料按站点和账号隔离持久化。
 abstract class PersonalRepository {
   Future<PersonalSnapshot?> load(String spaceKey);
   Future<void> save(String spaceKey, PersonalSnapshot snapshot);
