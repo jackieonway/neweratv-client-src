@@ -185,6 +185,7 @@ void main() {
       expect(controller.phase, AdminSitePhase.saved);
       expect(controller.message, '站点配置已保存');
       expect(controller.draft?.announcement, '新公告');
+      expect(controller.hasUnsavedWork, isFalse);
       final post = transport.requests
           .where((r) => r.url.path.endsWith('/api/admin/site'))
           .single;
@@ -287,6 +288,31 @@ void main() {
       controller.dispose();
     });
 
+    test('服务端已确认保存但刷新失败时，只提示刷新失败，后续新修改仍受保护', () async {
+      final controller = adminControllerFor(transport);
+      addTearDown(controller.dispose);
+      await controller.load();
+      controller.updateDraft((site) => site.copyWith(announcement: '新公告'));
+      transport.configProvider = (_) {
+        if (transport.savedBodies.isEmpty) return adminConfigResponse();
+        throw const ApiException(kind: ApiFailureKind.network, message: '回读超时');
+      };
+      await controller.save();
+      expect(controller.message, '已保存，刷新配置失败');
+      expect(controller.hasUnsavedWork, isFalse);
+      controller.updateDraft((site) => site.copyWith(announcement: '再次编辑'));
+      expect(controller.hasUnsavedWork, isTrue);
+      transport.configProvider = (_) => adminConfigResponse(
+        site: Map<String, dynamic>.from(
+          jsonDecode(transport.savedBodies.last) as Map,
+        ),
+      );
+      await controller.save();
+      expect(transport.savedBodies, hasLength(2));
+      expect(controller.snapshot?.site?.announcement, '再次编辑');
+      expect(controller.hasUnsavedWork, isFalse);
+    });
+
     test('写入结果未知：传输失败后核对仍未同步，提示先核对', () async {
       final controller = adminControllerFor(transport);
       await controller.load();
@@ -346,6 +372,45 @@ void main() {
         isEmpty,
       );
       controller.dispose();
+    });
+
+    test('未编辑时回读更新站点，修改后改回原值不触发离开保护', () async {
+      final controller = adminControllerFor(transport);
+      addTearDown(controller.dispose);
+      await controller.load();
+      transport.configProvider = (_) => adminConfigResponse(
+        version: 'v2',
+        site: ownerSite()..['Announcement'] = '新公告',
+      );
+      await controller.reload();
+      expect(controller.hasUnsavedWork, isFalse);
+      expect(controller.draft?.announcement, '新公告');
+      controller.updateDraft((site) => site.copyWith(announcement: '编辑'));
+      expect(controller.hasUnsavedWork, isTrue);
+      controller.updateDraft((site) => site.copyWith(announcement: '新公告'));
+      expect(controller.hasUnsavedWork, isFalse);
+      expect(controller.phase, AdminSitePhase.clean);
+    });
+
+    test('其他模块刷新时保留站点草稿及冲突判断依据', () async {
+      final controller = adminControllerFor(transport);
+      addTearDown(controller.dispose);
+      await controller.load();
+      controller.updateDraft((site) => site.copyWith(announcement: '本地稿'));
+      transport.configProvider = (_) => adminConfigResponse(
+        version: 'v2',
+        site: ownerSite()..['Announcement'] = '远端改动',
+      );
+      await controller.reload();
+      expect(controller.draft?.announcement, '本地稿');
+      expect(controller.hasUnsavedWork, isTrue);
+      await controller.save();
+      expect(controller.phase, AdminSitePhase.conflict);
+      expect(transport.savedBodies, isEmpty);
+      expect(controller.hasUnsavedWork, isTrue);
+      controller.discardDraft();
+      expect(controller.draft?.announcement, '远端改动');
+      expect(controller.hasUnsavedWork, isFalse);
     });
 
     test('离开保护：脏草稿标记，discardDraft 复位', () async {

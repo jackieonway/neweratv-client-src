@@ -69,8 +69,27 @@ class AdminController extends ChangeNotifier {
   String? _message;
   String? _error;
 
-  /// 草稿（编辑中的站点配置）；与快照不同即视为脏。
+  // 其他模块会刷新整个配置，站点草稿仍需以开始编辑时的值做三方合并。
+  AdminSiteConfig? _draftBase;
   AdminSiteConfig? _draft;
+
+  void _resetDraft() {
+    _draftBase = _draft = _snapshot?.site;
+  }
+
+  bool get _draftChanged {
+    final draft = _draft;
+    final base = _draftBase;
+    return draft != null && base != null && !_sameFields(draft, base);
+  }
+
+  void _refreshSnapshot(AdminConfigSnapshot latest) {
+    _snapshot = latest;
+    if (!hasUnsavedWork) {
+      _receipt = null;
+      _resetDraft();
+    }
+  }
 
   /// 冲突比对上下文：进行冲突决策时的最新快照与当时的草稿。
   ({AdminConfigSnapshot latest, AdminSiteConfig draft})? _comparison;
@@ -125,7 +144,7 @@ class AdminController extends ChangeNotifier {
     final tabs = visibleAdminTabs(latest.role, latest.permissions);
     if ((ownerOnly && latest.role != UserRole.owner) ||
         !requiredTabs.every(tabs.contains)) {
-      _snapshot = latest;
+      _refreshSnapshot(latest);
       notifyListeners();
       throw denied;
     }
@@ -144,7 +163,8 @@ class AdminController extends ChangeNotifier {
     if (_disposed) return;
     _loadSeq++;
     _snapshot = null;
-    _draft = null;
+    _resetDraft();
+    _phase = AdminSitePhase.clean;
     _comparison = null;
     _receipt = null;
     _pendingConflicts = const [];
@@ -185,12 +205,18 @@ class AdminController extends ChangeNotifier {
   }
 
   /// 离开保护：草稿存在未保存修改、冲突未决或提交结果未确认时不可直接离开。
-  bool get hasUnsavedWork =>
-      _phase == AdminSitePhase.dirty ||
-      _phase == AdminSitePhase.conflict ||
-      _phase == AdminSitePhase.verifying ||
-      (_receipt != null && !_receipt!.confirmed) ||
-      (_draft != null && _snapshot?.site != null && _draft != _snapshot!.site);
+  bool get hasUnsavedWork {
+    if (_phase == AdminSitePhase.conflict ||
+        _phase == AdminSitePhase.verifying) {
+      return true;
+    }
+    final receipt = _receipt;
+    if (receipt != null) {
+      return !receipt.confirmed ||
+          (_draft != null && !_sameFields(receipt.submitted, _draft!));
+    }
+    return _draftChanged;
+  }
 
   /// 可见后台菜单（12 项按角色/权限过滤）。
   List<AdminTabKey> get visibleTabs {
@@ -207,7 +233,7 @@ class AdminController extends ChangeNotifier {
       final snapshot = await api.fetchConfig(_cookie());
       if (seq != _loadSeq || _disposed) return;
       _snapshot = snapshot;
-      _draft = snapshot.site;
+      _resetDraft();
       _phase = AdminSitePhase.clean;
       notifyListeners();
     } on ApiException catch (error) {
@@ -223,9 +249,14 @@ class AdminController extends ChangeNotifier {
 
   void updateDraft(AdminSiteConfig Function(AdminSiteConfig site) mutate) {
     if (_draft == null || _phase == AdminSitePhase.verifying) return;
-    _draft = mutate(_draft!);
-    if (_phase == AdminSitePhase.clean || _phase == AdminSitePhase.saved) {
-      _phase = AdminSitePhase.dirty;
+    final next = mutate(_draft!);
+    if (_sameFields(next, _draft!)) return;
+    _draft = next;
+    if (_phase == AdminSitePhase.clean ||
+        _phase == AdminSitePhase.saved ||
+        _phase == AdminSitePhase.dirty) {
+      _phase = _draftChanged ? AdminSitePhase.dirty : AdminSitePhase.clean;
+      _message = null;
     }
     notifyListeners();
   }
@@ -240,17 +271,14 @@ class AdminController extends ChangeNotifier {
     _pendingConflicts = const <List<String>>[];
     _choices.clear();
     if (_phase == AdminSitePhase.conflict) {
-      _phase =
-          _draft != null && _snapshot?.site != null && _draft != _snapshot!.site
-          ? AdminSitePhase.dirty
-          : AdminSitePhase.clean;
+      _phase = _draftChanged ? AdminSitePhase.dirty : AdminSitePhase.clean;
     }
     notifyListeners();
   }
 
   /// 放弃草稿（离开确认后调用）。
   void discardDraft() {
-    _draft = _snapshot?.site;
+    _resetDraft();
     _comparison = null;
     _pendingConflicts = const <List<String>>[];
     _choices.clear();
@@ -342,7 +370,7 @@ class AdminController extends ChangeNotifier {
       final receipt = _receipt;
       if (receipt != null) {
         await _verify();
-        return;
+        if (_phase != AdminSitePhase.dirty) return;
       }
       _phase = AdminSitePhase.validating;
       notifyListeners();
@@ -357,7 +385,7 @@ class AdminController extends ChangeNotifier {
         _choices.clear();
         _pendingConflicts = const <List<String>>[];
       }
-      final result = _merge(_snapshot!.site!, _draft!, latest.site!);
+      final result = _merge(_draftBase!, _draft!, latest.site!);
       if (result.conflicts.isNotEmpty) {
         _comparison = (latest: latest, draft: _draft!);
         _pendingConflicts = result.conflicts;
@@ -449,14 +477,20 @@ class AdminController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // 成功回读：以服务器最新快照为准（版本随新 revision 更新）。
     _snapshot = latest;
-    _draft = latest.site;
     _comparison = null;
     _pendingConflicts = const <List<String>>[];
     _choices.clear();
-    _phase = AdminSitePhase.saved;
-    _message = '站点配置已保存';
+    // 核对的是上次提交的值，不能把之后的编辑一起标为已保存。
+    if (_draft != null && !_sameFields(_draft!, receipt.submitted)) {
+      _draftBase = receipt.submitted;
+      _phase = AdminSitePhase.dirty;
+      _message = '上次提交已保存，当前修改尚未保存';
+    } else {
+      _resetDraft();
+      _phase = AdminSitePhase.saved;
+      _message = '站点配置已保存';
+    }
     notifyListeners();
   }
 
@@ -465,7 +499,7 @@ class AdminController extends ChangeNotifier {
   Future<void> reload() async {
     final snapshot = await api.fetchConfig(_cookie());
     if (_disposed) return;
-    _snapshot = snapshot;
+    _refreshSnapshot(snapshot);
     notifyListeners();
   }
 
