@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     )
 
     private var previous: WindowState? = null
+    private var beforeLiveRotation: Int? = null
 
     private var pipChannel: MethodChannel? = null
 
@@ -49,6 +50,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        followLiveRotation(false)
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -83,7 +85,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "neweratv/immersive_playback")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "enter" -> { enterPlayback(); result.success(null) }
+                    "followLiveRotation" -> {
+                        followLiveRotation(call.arguments == true)
+                        result.success(null)
+                    }
+                    "enter" -> { enterPlayback(call.arguments == true); result.success(null) }
                     "leave" -> { leavePlayback(); result.success(null) }
                     "brightness", "setBrightness" -> {
                         if (previous == null) {
@@ -135,8 +141,28 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    // 仅在直播期间让手机跟随传感器，不改系统的自动旋转开关或电视方向。
+    private fun followLiveRotation(enabled: Boolean) {
+        if (enabled == (beforeLiveRotation != null)) return
+        val orientation = if (enabled) {
+            if (isTelevision()) return
+            beforeLiveRotation = previous?.orientation ?: requestedOrientation
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        } else {
+            val original = beforeLiveRotation ?: return
+            beforeLiveRotation = null
+            original
+        }
+        val fullscreen = previous
+        if (fullscreen == null) {
+            requestedOrientation = orientation
+        } else {
+            previous = fullscreen.copy(orientation = orientation)
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun enterPlayback() {
+    private fun enterPlayback(followRotation: Boolean) {
         if (previous != null) return
         val decor = window.decorView
         val insets = if (Build.VERSION.SDK_INT >= 30) decor.rootWindowInsets else null
@@ -148,7 +174,9 @@ class MainActivity : FlutterActivity() {
             if (Build.VERSION.SDK_INT >= 30) insets?.isVisible(WindowInsets.Type.navigationBars()) ?: true else true,
             if (Build.VERSION.SDK_INT >= 30) window.insetsController?.systemBarsBehavior else null,
         )
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (!followRotation) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

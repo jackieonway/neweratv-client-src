@@ -19,7 +19,7 @@ class _Platform implements ImmersivePlatform {
   final events = <String>[];
 
   @override
-  Future<void> enter() async {
+  Future<void> enter({bool followRotation = false}) async {
     events.add('enter');
     if (failEnter) throw PlatformException(code: 'rejected');
   }
@@ -43,11 +43,122 @@ void main() {
     expect(restored.autoFullscreen, isTrue);
     expect(restored.autoNext, isFalse);
   });
+  testWidgets('竖屏直播不强制全屏，旋转、返回和重新选台均跟随开关', (tester) async {
+    const portrait = Size(390, 844);
+    const landscape = Size(844, 390);
+    const channel = MethodChannel('neweratv/immersive_playback');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <(String, Object?)>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add((call.method, call.arguments));
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final auto = ValueNotifier(true);
+    addTearDown(auto.dispose);
+    final adapters = <FakeMediaAdapter>[];
+    final live = LiveController(
+      adapterFactory: () {
+        final adapter = FakeMediaAdapter();
+        adapters.add(adapter);
+        return adapter;
+      },
+      cookieResolver: () => null,
+      api: liveApi(channels: (_) => [fixtureChannel('测试频道')]),
+    );
+    addTearDown(live.dispose);
+    Future<void> rotate(Size size) async {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tune() async {
+      await tester.tap(find.text('测试频道'));
+      await tester.pumpAndSettle();
+    }
+
+    final fullscreen = find.byType(ImmersivePlayback);
+    tester.view.physicalSize = portrait;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: auto,
+            builder: (_, value, _) =>
+                LivePage(controller: live, autoFullscreen: value),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    await tune();
+    expect(calls, [('followLiveRotation', true)]);
+    expect(fullscreen, findsNothing);
+    await rotate(landscape);
+    expect(fullscreen, findsOneWidget);
+    expect(calls.last, ('enter', true));
+    await rotate(portrait);
+    expect(fullscreen, findsNothing);
+    expect(calls.last, ('leave', null));
+    await rotate(landscape);
+    expect(fullscreen, findsOneWidget);
+    await back();
+    expect(fullscreen, findsNothing);
+    expect(adapters.single.playCount, 1);
+
+    // 横屏时手动退出不立即弹回，结束播放后下次选台可以再次自动全屏。
+    await live.stop();
+    await tester.pumpAndSettle();
+    expect(calls.last, ('followLiveRotation', false));
+    await tune();
+    expect(fullscreen, findsOneWidget);
+    await back();
+    await rotate(portrait);
+    auto.value = false;
+    await tester.pumpAndSettle();
+    expect(calls.last, ('followLiveRotation', false));
+    await rotate(landscape);
+    expect(fullscreen, findsNothing);
+    await rotate(portrait);
+    await tester.tap(find.byTooltip('进入全屏'));
+    await tester.pumpAndSettle();
+    expect(fullscreen, findsOneWidget);
+    expect(calls.last, ('enter', false));
+    await back();
+
+    // 弹窗挡住播放页时不抢占，关闭后仍可响应本次横屏。
+    auto.value = true;
+    await tester.pumpAndSettle();
+    showDialog<void>(
+      context: tester.element(find.byType(LivePage)),
+      builder: (_) => const AlertDialog(title: Text('弹窗')),
+    );
+    await tester.pumpAndSettle();
+    await rotate(landscape);
+    expect(fullscreen, findsNothing);
+    await back();
+    expect(fullscreen, findsOneWidget);
+    await back();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect(calls.last, ('followLiveRotation', false));
+    expect(adapters, hasLength(2));
+  });
+
   testWidgets('直播全屏往返十次不重建会话，锁定拦截手势和返回', (tester) async {
     const portrait = Size(390, 844);
     const landscape = Size(844, 390);
-    await tester.binding.setSurfaceSize(portrait);
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = portrait;
+    addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     final platform = _Platform();
     final auto = ValueNotifier(false);
@@ -120,7 +231,7 @@ void main() {
         const Size(1180, 820),
         const Size(640, 360),
       ][(i ~/ 2) % 4];
-      await tester.binding.setSurfaceSize(fullscreenSize);
+      tester.view.physicalSize = fullscreenSize;
       await tester.pumpAndSettle();
       expect(find.byTooltip('退出全屏').hitTestable(), findsOneWidget);
       if (i == 0) {
@@ -140,7 +251,7 @@ void main() {
       }
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      await tester.binding.setSurfaceSize(portrait);
+      tester.view.physicalSize = portrait;
       await tester.pumpAndSettle();
       expect(live.currentChannel, same(channel));
       expect(adapters, [adapter]);
@@ -152,7 +263,7 @@ void main() {
     expect(platform.events.where((e) => e == 'leave'), hasLength(10));
     expect(adapter.playCount, 1);
     auto.value = true;
-    await tester.binding.setSurfaceSize(landscape);
+    tester.view.physicalSize = landscape;
     await tester.pumpAndSettle();
     expect(find.byTooltip('退出全屏'), findsOneWidget);
     await tester.tap(find.byTooltip('暂停'));

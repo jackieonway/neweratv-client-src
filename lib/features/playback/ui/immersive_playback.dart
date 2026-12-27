@@ -15,7 +15,7 @@ import 'volume_popup.dart';
 
 /// 仅管理展示和系统窗口，不拥有媒体适配器或播放会话。
 abstract interface class ImmersivePlatform {
-  Future<void> enter();
+  Future<void> enter({bool followRotation = false});
   Future<void> leave();
   Future<void> adjust({required bool brightness, required double delta});
 }
@@ -34,8 +34,19 @@ class AndroidImmersivePlatform implements ImmersivePlatform {
     await _channel.invokeMethod<void>(method, arguments);
   }
 
+  Future<void> followLiveRotation(bool enabled) async {
+    try {
+      await _invoke('followLiveRotation', enabled);
+    } on PlatformException {
+      // 窗口不允许更改方向时仍可根据系统旋转进入全屏。
+    } on MissingPluginException {
+      // 测试宿主可能没有 Android 窗口通道。
+    }
+  }
+
   @override
-  Future<void> enter() => _invoke('enter');
+  Future<void> enter({bool followRotation = false}) =>
+      _invoke('enter', followRotation);
 
   @override
   Future<void> leave() => _invoke('leave');
@@ -52,6 +63,7 @@ class ImmersivePlayback extends StatefulWidget {
     required this.surface,
     this.output,
     this.playerVolume,
+    this.followRotation = false,
     required this.title,
     required this.isPlaying,
     required this.togglePlayback,
@@ -67,6 +79,7 @@ class ImmersivePlayback extends StatefulWidget {
 
   final PlaybackOutput? output;
   final PlaybackVolume? playerVolume;
+  final bool followRotation;
   final Listenable listenable;
   final Widget? Function() surface;
   final String Function() title;
@@ -109,7 +122,9 @@ class _ImmersivePlaybackState extends State<ImmersivePlayback> {
   @override
   void initState() {
     super.initState();
-    _operations = _run(widget.platform.enter);
+    _operations = _run(
+      () => widget.platform.enter(followRotation: widget.followRotation),
+    );
   }
 
   Future<void> _run(Future<void> Function() operation) async {
@@ -313,6 +328,20 @@ class _ImmersivePlaybackState extends State<ImmersivePlayback> {
             builder: (ctx, bounds) {
               if (widget.output?.pip == true) {
                 return Center(child: widget.surface());
+              }
+              if (widget.followRotation &&
+                  !_locked &&
+                  MediaQuery.orientationOf(context) == Orientation.portrait &&
+                  ModalRoute.isCurrentOf(context) == true) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted &&
+                      widget.output?.pip != true &&
+                      ModalRoute.isCurrentOf(context) == true &&
+                      MediaQuery.orientationOf(context) ==
+                          Orientation.portrait) {
+                    unawaited(_exit());
+                  }
+                });
               }
               final width = bounds.maxWidth;
               final scrub = widget.scrub;

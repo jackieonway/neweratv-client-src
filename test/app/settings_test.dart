@@ -40,6 +40,7 @@ void main() {
         final controls = [
           find.text('自动连播'),
           find.text('断流自动重连'),
+          find.text('直播横屏自动全屏'),
           find.text('去广告'),
         ];
         for (final control in controls) {
@@ -48,6 +49,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(prefs.preferences.liveAutoReconnect, isFalse);
+        expect(prefs.preferences.autoFullscreen, isTrue);
         expect(prefs.preferences.autoNext, isFalse);
         expect(prefs.preferences.blockAdEnabled, isTrue);
         final restarted = bind('site:qa:a');
@@ -58,6 +60,7 @@ void main() {
         await other.load();
         expect(restarted.preferences.toJson(), prefs.preferences.toJson());
         expect(other.preferences.liveAutoReconnect, isTrue);
+        expect(other.preferences.autoFullscreen, isFalse);
         expect(other.preferences.autoNext, isTrue);
         expect(other.preferences.blockAdEnabled, isNull);
         expect(tester.takeException(), isNull);
