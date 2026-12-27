@@ -74,18 +74,14 @@ void main() {
             },
           {'type': 'complete', 'totalResults': 6, 'completedSources': 4},
         ];
-        final c =
-            SearchCoordinator(
-                sourcesResolver: () => [],
-                cookieResolver: () => null,
-              )
-              ..siteApi = SearchApi(
-                FakeTransport(handler: (_, _) async => throw StateError('离线')),
-                Uri.parse('https://example.invalid'),
-                eventSource: FixtureEventSource(
-                  events.map((e) => 'data: ${jsonEncode(e)}\n\n').toList(),
-                ),
-              );
+        final c = SearchCoordinator(cookieResolver: () => null)
+          ..siteApi = SearchApi(
+            FakeTransport(handler: (_, _) async => throw StateError('离线')),
+            Uri.parse('https://example.invalid'),
+            eventSource: FixtureEventSource(
+              events.map((e) => 'data: ${jsonEncode(e)}\n\n').toList(),
+            ),
+          );
         addTearDown(c.dispose);
         final now = DateTime.utc(2026, 12, 23);
         final clock = BeijingClock(() => now);
@@ -101,7 +97,9 @@ void main() {
               source: i.isEven ? '哔哩哔哩' : 'Bangumi',
               kind: 'anime',
               episode: '第 ${i + 5} 集',
-              time: '${17 + (i + 1) ~/ 2}:${i.isEven ? '30' : '00'}',
+              time: i == 1
+                  ? null
+                  : '${17 + (i + 1) ~/ 2}:${i.isEven ? '30' : '00'}',
               status: '',
               fetchedAt: now,
               stale: false,
@@ -214,10 +212,13 @@ void main() {
         );
         final result = push();
         await snap('calendar');
+        expect(find.text('时间待定'), findsNothing);
+        expect(find.text('17:30'), findsOneWidget);
         final firstRow = t.getTopLeft(find.text('山海之间').last).dy;
         expect(t.getTopLeft(find.text('潮汐来信').last).dy, firstRow);
 
         await tap(find.text('待定'));
+        expect(find.text('时间待定'), findsNothing);
         await tap(find.text('远方'));
         await c.submit((await result)!);
         await t.pumpAndSettle();

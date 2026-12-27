@@ -114,6 +114,9 @@ class LinuxMediaAdapter extends MediaPlayerAdapter {
   @override
   Duration position() => _player.state.position;
   @override
+  Future<void> setVolume(double level) => _player.setVolume(level * 100);
+
+  @override
   Future<void> play() => _player.play();
   @override
   Future<void> pause() => _player.pause();

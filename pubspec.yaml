@@ -47,7 +47,7 @@ dependencies:
   file_selector_platform_interface: ^2.7.0
   flutter_secure_storage_darwin: ^0.3.2
   flutter_secure_storage_platform_interface: ^2.1.1
-  crypto: ^3.0.8
+  html: ^0.15.8
   pinenacl: ^0.6.0
   qr: ^3.0.2
 

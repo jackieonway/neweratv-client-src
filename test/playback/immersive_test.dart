@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/theme/app_theme.dart';
-import 'package:neweratv/features/live/data/live_models.dart';
 import 'package:neweratv/features/live/domain/live_controller.dart';
 import 'package:neweratv/features/live/ui/live_page.dart';
 import 'package:neweratv/features/live/ui/live_playback_back_scope.dart';
@@ -10,6 +9,7 @@ import 'package:neweratv/features/playback/data/media_player_adapter.dart';
 import 'package:neweratv/features/playback/data/playback_preferences.dart';
 import 'package:neweratv/features/playback/ui/immersive_playback.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 
 class _Platform implements ImmersivePlatform {
@@ -60,19 +60,23 @@ void main() {
         return adapter;
       },
       cookieResolver: () => null,
-      localResolver: LocalLiveResolver(
-        sources: () => const [
-          LiveSourceEntry(
-            key: 's',
-            name: '测试源',
-            url: 'https://example.test/s.m3u',
+      api: liveApi(
+        sources: const {'s': '测试源'},
+        channels: (_) => [
+          fixtureChannel(
+            '同一台',
+            tvgId: 'same',
+            url: 'https://example.test/c.m3u8',
+          ),
+          fixtureChannel(
+            '同台备用',
+            id: '2',
+            tvgId: 'same',
+            url: 'https://example.test/b.m3u8',
           ),
         ],
-        fetchContent: (_) async =>
-            '#EXTM3U\n#EXTINF:-1 tvg-id="same",同一台\nhttps://example.test/c.m3u8\n'
-            '#EXTINF:-1 tvg-id="same",同台备用\nhttps://example.test/b.m3u8\n',
       ),
-    )..bind(localMode: true);
+    );
     addTearDown(live.dispose);
     await tester.pumpWidget(
       MaterialApp(

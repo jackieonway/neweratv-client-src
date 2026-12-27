@@ -11,7 +11,7 @@ import '../../profile/domain/personal_controller.dart';
 import '../domain/search_controller.dart';
 import 'search_result_card.dart';
 
-/// 双模式搜索页：站点模式走 SSE 聚合，本地模式直查订阅源。
+/// 站点搜索页通过 SSE 逐源显示结果。
 /// 焦点在结果更新后保留；筛选与排序不重新请求。
 class SearchPage extends StatefulWidget {
   const SearchPage({

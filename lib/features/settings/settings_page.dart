@@ -15,14 +15,12 @@ class SettingsPage extends StatelessWidget {
     this.preferences,
     this.openAccount,
     this.openAdmin,
-    this.openSpace,
     this.openDevices,
   });
 
   final ThemeModeController themeController;
   final PlaybackPreferencesController? preferences;
   final VoidCallback? openAccount;
-  final VoidCallback? openSpace;
   final ValueChanged<BuildContext>? openAdmin;
   final ValueChanged<BuildContext>? openDevices;
 
@@ -100,8 +98,6 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
           ]),
-          if (openSpace != null)
-            DawnBox([DawnRow('本地订阅与数据空间', tap: openSpace)]),
           if (prefs != null) ...[
             const DawnSection('更多播放设置'),
             DawnBox([

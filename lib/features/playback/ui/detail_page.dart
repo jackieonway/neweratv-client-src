@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/player_v2.dart';
 import '../../discovery/ui/content_poster.dart';
+import '../../discovery/ui/open_content.dart';
 
 import '../data/playback_models.dart';
 import '../../discovery/domain/discovery_controller.dart';
@@ -133,7 +134,9 @@ class _DetailPageState extends State<DetailPage> {
     final p = PlayerPalette.of(context);
     final m = controller.media;
     final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
-    if (m == null || phase == PlaybackPhase.failed) {
+    if (m == null ||
+        phase == PlaybackPhase.loadingDetail ||
+        phase == PlaybackPhase.failed) {
       return Scaffold(
         appBar: AppBar(title: const Text('影片详情')),
         body: phase == PlaybackPhase.failed
@@ -142,12 +145,21 @@ class _DetailPageState extends State<DetailPage> {
                 target: widget.target,
                 autoPlay: widget.autoPlay,
               )
-            : const Center(child: CircularProgressIndicator()),
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: ContentLoading(
+                    title: widget.target.title,
+                    label: '正在加载影片详情…',
+                  ),
+                ),
+              ),
       );
     }
     final score = m.score.isNotEmpty
         ? m.score
         : widget.discovery?.metadata(m)?.rate ?? '';
+    final preparing = phase == PlaybackPhase.loadingMedia;
     final canResume =
         controller.recordExists &&
         controller.recordEpisode >= 1 &&
@@ -195,6 +207,7 @@ class _DetailPageState extends State<DetailPage> {
                       fit: StackFit.expand,
                       children: [
                         ContentPoster(
+                          placeholderAlignment: const Alignment(0, -.7),
                           url: m.poster,
                           api: widget.discovery?.api,
                           proxyType: widget.discovery?.proxyType ?? '',
@@ -233,14 +246,25 @@ class _DetailPageState extends State<DetailPage> {
                               FilledButton.icon(
                                 key: const ValueKey('resume-button'),
                                 style: dawnAction(),
-                                onPressed: canResume
+                                onPressed: preparing
+                                    ? null
+                                    : canResume
                                     ? controller.resumeFromRecord
                                     : () => _openEpisode(
                                         controller.selectedEpisode,
                                       ),
-                                icon: const Icon(Icons.play_arrow_outlined),
+                                icon: preparing
+                                    ? const SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.play_arrow_outlined),
                                 label: Text(
-                                  canResume
+                                  preparing
+                                      ? '正在准备播放…'
+                                      : canResume
                                       ? '续看第 ${controller.recordEpisode} 集'
                                       : '立即播放',
                                 ),

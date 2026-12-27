@@ -59,12 +59,20 @@ class DiscoveryApi {
           final pic = item['pic'];
           final rating = item['rating'];
           final subtitle = _string(item['card_subtitle']);
+          final genres = {
+            for (final value in [item['genre'], item['class'], item['genres']])
+              if (value is String)
+                value.trim()
+              else if (value is List)
+                ...value.whereType<String>().map((v) => v.trim()),
+          }..remove('');
+          final category = [item['type_name'], item['category'], fallback]
+              .whereType<String>()
+              .map((v) => v.trim())
+              .firstWhere((v) => v.isNotEmpty, orElse: () => '');
           return DiscoveryItem(
-            category:
-                [item['type_name'], item['genre'], item['category'], fallback]
-                    .whereType<String>()
-                    .map((v) => v.trim())
-                    .firstWhere((v) => v.isNotEmpty, orElse: () => ''),
+            category: category.isEmpty ? genres.join(' / ') : category,
+            genres: genres.join(' / '),
             id: _string(item['id']),
             title: _string(item['title']),
             poster: _string(
@@ -111,11 +119,15 @@ class DiscoveryApi {
       'sort': ?sort,
       'label': ?label,
     },
-    kind == 'movie'
-        ? '电影'
-        : category == 'show'
-        ? '综艺'
-        : '剧集',
+    [
+      if (category != null && category != 'show') category,
+      if (category != '动画')
+        kind == 'movie'
+            ? '电影'
+            : format == '综艺' || category == 'show'
+            ? '综艺'
+            : '剧集',
+    ].join(' / '),
   );
 
   Future<List<DiscoveryItem>> categories(

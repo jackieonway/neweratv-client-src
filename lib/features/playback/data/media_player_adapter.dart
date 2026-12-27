@@ -39,6 +39,7 @@ abstract class MediaPlayerAdapter {
   /// 失败抛 [MediaFailureException]，不再让页面感知具体播放器实现。
   Future<Duration?> prepare(String url);
 
+  Future<void> setVolume(double level);
   Future<void> play();
   Future<void> pause();
 
@@ -61,4 +62,33 @@ typedef MediaPlayerAdapterFactory = MediaPlayerAdapter Function();
 /// 可直接消费内存传输流的直播后端。
 abstract class TransportStreamAdapter extends MediaPlayerAdapter {
   Future<Duration?> prepareStream(Stream<List<int>> chunks);
+}
+
+/// 无系统音量接口时控制播放器，换源和换集后沿用本次设置。
+class PlaybackVolume {
+  PlaybackVolume(this._current);
+  final MediaPlayerAdapter? Function() _current;
+  double? _level;
+
+  double get level => _level ?? 1.0;
+
+  Future<double?> set(double value) async {
+    final adapter = _current();
+    if (adapter == null) return null;
+    try {
+      await adapter.setVolume(value);
+      _level = value;
+      return value;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> restore(MediaPlayerAdapter adapter) async {
+    try {
+      if (_level case final value?) await adapter.setVolume(value);
+    } on Exception {
+      // 部分后端不支持音量控制，继续用默认音量播放。
+    }
+  }
 }

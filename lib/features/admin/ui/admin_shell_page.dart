@@ -208,7 +208,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
     if (tabs.isEmpty) {
       return const AppEmptyView(
         title: '无权访问管理后台',
-        message: '本地模式与普通用户不可进入管理后台。',
+        message: '当前账号无权进入管理后台。',
         icon: Icons.lock_outline_rounded,
       );
     }

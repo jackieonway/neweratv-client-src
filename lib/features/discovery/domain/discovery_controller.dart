@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/discovery_api.dart';
 import '../data/discovery_models.dart';
+import 'related_titles.dart';
 import '../../playback/data/playback_models.dart';
 
 /// 发现数据缓存按站点 + 过滤条件分区，切站或权限变化后不复用旧结果。
@@ -104,10 +105,6 @@ class DiscoveryController extends ChangeNotifier {
     return result;
   }
 
-  static String _title(String title) => title
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), '')
-      .replaceFirst(RegExp(r'[（(](粤语|国语|普通话)(版)?[）)]$'), '');
   DiscoveryItem? metadata(PlaybackMedia media) =>
       matchMetadata(media.title, media.year, media.doubanId);
   DiscoveryItem? matchMetadata(String title, String year, [int? id]) {
@@ -123,10 +120,63 @@ class DiscoveryController extends ChangeNotifier {
     if (year.isEmpty) return null;
     final matches = all.where(
       (x) =>
-          x.id.isNotEmpty && x.year == year && _title(x.title) == _title(title),
+          x.id.isNotEmpty &&
+          x.year == year &&
+          normalizedTitle(x.title) == normalizedTitle(title),
     );
     return matches.map((x) => x.id).toSet().length == 1 ? matches.first : null;
   }
+
+  final _related = <RelatedQuery, List<DiscoveryItem>>{};
+  final _fetchingRelated = <RelatedQuery>{};
+  bool loadingRelated(RelatedQuery? query) => _fetchingRelated.contains(query);
+
+  Future<void> loadRelated(RelatedQuery query) async {
+    final client = api;
+    final scope = _scope;
+    if (client == null ||
+        _related.containsKey(query) ||
+        !_fetchingRelated.add(query)) {
+      return;
+    }
+    notifyListeners();
+    try {
+      final result = await client.recommends(
+        query.kind,
+        category: query.category,
+        format: query.format,
+      );
+      if (_scope == scope) _related[query] = result;
+    } on Exception {
+      // 未加载到同类榜单时继续使用已有片库与精选，下次进入可重试。
+    } finally {
+      if (_scope == scope) {
+        _fetchingRelated.remove(query);
+        notifyListeners();
+      }
+    }
+  }
+
+  List<DiscoveryItem> recommendations({
+    required String title,
+    required String category,
+    required String genres,
+    required String year,
+    int? doubanId,
+  }) => relatedTitles(
+    title: title,
+    category: category,
+    genres: genres,
+    year: year,
+    doubanId: doubanId,
+    featured: featured,
+    candidates: [
+      ...?_related[relatedQuery(category, genres)],
+      ...featured,
+      ...items,
+      for (final row in HomeShelf.values) ...shelf(row),
+    ],
+  );
 
   Future<PlaybackTarget?> resolveHome(DiscoveryItem item) async {
     final client = api;
@@ -135,6 +185,8 @@ class DiscoveryController extends ChangeNotifier {
     if (item.sourceId.isNotEmpty && item.id.isNotEmpty) {
       return PlaybackTarget(
         source: item.sourceId,
+        category: item.category,
+        genres: item.genres,
         id: item.id,
         title: item.title,
         searchTitle: item.title,
@@ -156,7 +208,7 @@ class DiscoveryController extends ChangeNotifier {
                   douban <= 0 ||
                   (r.doubanId ?? 0) <= 0 ||
                   r.doubanId == douban) &&
-              _title(r.title) == _title(item.title) &&
+              normalizedTitle(r.title) == normalizedTitle(item.title) &&
               (item.year.isEmpty || r.year == item.year),
         )
         .toList();
@@ -175,27 +227,19 @@ class DiscoveryController extends ChangeNotifier {
           ? exact
           : b.episodes.length.compareTo(a.episodes.length);
     });
-    final first = matches.first;
-    return PlaybackTarget(
-      source: first.source,
-      episodeCount: first.episodes.length,
-      id: first.id,
-      title: first.title,
+    return PlaybackTarget.fromResult(
+      matches.first,
       searchTitle: item.title,
-      year: first.year,
       poster: item.poster,
-      sourceName: first.sourceName,
+      category: item.category,
+      genres: item.genres,
       alternatives: [
-        for (final r in matches.skip(1))
-          PlaybackTarget(
-            source: r.source,
-            episodeCount: r.episodes.length,
-            id: r.id,
-            title: r.title,
+        for (final result in matches.skip(1))
+          PlaybackTarget.fromResult(
+            result,
             searchTitle: item.title,
-            year: r.year,
-            poster: r.poster,
-            sourceName: r.sourceName,
+            category: item.category,
+            genres: item.genres,
           ),
       ],
     );
@@ -261,6 +305,8 @@ class DiscoveryController extends ChangeNotifier {
     if (!sameSpace) {
       _scope++;
       _shelves.clear();
+      _related.clear();
+      _fetchingRelated.clear();
       _failed.clear();
       _loading.clear();
       _cache.clearSite(this.siteId);

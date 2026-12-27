@@ -147,7 +147,7 @@ class SessionController extends ChangeNotifier {
         if (!_current(generation)) return false;
         restored = null;
       }
-      // 本地快照不是登录证明。必须先验证站点身份，成功后才能绑定订阅和私有数据。
+      // 本地快照不是登录证明。必须先验证站点身份，成功后才能绑定账号私有数据。
       if (restored != null && restored.loggedIn) {
         final valid = await authApi.validateSession(
           base,

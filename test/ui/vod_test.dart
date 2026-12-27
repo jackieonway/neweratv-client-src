@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neweratv/core/network/api_transport.dart';
 import 'package:neweratv/features/discovery/data/discovery_api.dart';
 import 'package:neweratv/features/discovery/data/discovery_models.dart';
 import 'package:neweratv/features/discovery/domain/discovery_controller.dart';
@@ -26,7 +27,16 @@ class _Picks extends DiscoveryController {
     : super(
         siteId: 'fixture',
         api: DiscoveryApi(
-          FakeTransport(handler: (_, _) async => throw StateError('禁止联网')),
+          FakeTransport(
+            handler: (request, _) async {
+              expect(request.url.path, '/api/douban/recommends');
+              return const ApiResponse(
+                statusCode: 200,
+                headers: {},
+                body: '{"list":[]}',
+              );
+            },
+          ),
           Uri.parse('https://example.invalid'),
         ),
       );
@@ -54,7 +64,9 @@ void main() {
         final messenger = t.binding.defaultBinaryMessenger;
         double? volume;
         messenger.setMockMethodCallHandler(window, (call) async {
-          if (call.method == 'setVolume') volume = call.arguments as double;
+          if (call.method == 'setVolume') {
+            return volume = call.arguments as double;
+          }
           return call.method == 'volume' ? 0.7 : null;
         });
         addTearDown(() => messenger.setMockMethodCallHandler(window, null));
@@ -177,14 +189,29 @@ void main() {
         await tap(find.byTooltip('锁定画面'));
         await captureUi(t, key, 'vod/locked-$name');
         await tap(find.byTooltip('解锁画面'));
+        await tap(find.text('选集').first);
+        await captureUi(t, key, 'panels/episodes-$name');
+        await tap(find.byKey(const ValueKey('sheet-order')));
+        expect(prefs.preferences.reverseOrder, true);
+        await tap(find.byKey(const ValueKey('sheet-order')));
+        await tap(find.byTooltip('关闭'));
         await tap(find.byTooltip('音量'));
         expect(find.byType(Slider), findsWidgets);
         await captureUi(t, key, 'vod/sound-$name');
-        final slider = find.byType(Slider).last;
+        final slider = find.byKey(const ValueKey('fullscreen-volume'));
+        expect(t.getSize(slider).height, greaterThan(t.getSize(slider).width));
         await t.tapAt(t.getCenter(slider));
         await t.pumpAndSettle();
         expect(volume, closeTo(.5, .05));
-        await tap(find.byTooltip('关闭'));
+        await t.drag(slider, const Offset(0, -60));
+        await t.pumpAndSettle();
+        expect(volume, greaterThan(.7));
+        await t.drag(slider, const Offset(0, 60));
+        await t.pumpAndSettle();
+        expect(volume, lessThan(.35));
+        await t.tapAt(const Offset(25, 25));
+        await t.pumpAndSettle();
+        expect(slider, findsNothing);
         const zone = Offset(218, 135);
         await t.tapAt(zone);
         await t.pump(const Duration(milliseconds: 350));
@@ -226,16 +253,9 @@ void main() {
           await t.pumpAndSettle();
         }
 
-        await tap(find.text('山海之间').first);
-        expect(find.text('影片资料'), findsOneWidget);
-        await captureUi(t, key, 'vod/about-$name');
-        await back();
-        await tap(find.text('选集').first);
-        await panel('episodes');
-        await tap(find.byKey(const ValueKey('sheet-order')));
-        expect(prefs.preferences.reverseOrder, true);
-        await tap(find.byKey(const ValueKey('sheet-order')));
-        await back();
+        expect(find.text('跳过片头片尾'), findsNothing);
+        expect(find.text('播放设置'), findsNothing);
+        expect(find.text('选集'), findsOneWidget);
         if (size.width > size.height) {
           await tap(find.text('片源'));
           await captureUi(t, key, 'vod/rails-$name');
@@ -297,14 +317,14 @@ void main() {
           false,
         );
         await tap(find.byKey(const ValueKey('pref-auto-next')));
-        await back();
-        await tap(find.text('跳过片头片尾'));
+        await tap(find.byKey(const ValueKey('vod-skip')));
         await panel('skip');
         await tap(find.byKey(const ValueKey('intro-plus')));
         await tap(find.text('保存设置'));
         expect(c.skipConfiguration?.introTime, 95);
-        await tap(find.text('跳过片头片尾'));
+        await tap(find.byKey(const ValueKey('vod-skip')));
         expect(find.text('01:35'), findsOneWidget);
+        await back();
         await back();
         await tap(find.byKey(const ValueKey('player-speed')));
         await panel('speed');

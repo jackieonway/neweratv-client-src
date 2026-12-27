@@ -13,7 +13,7 @@ flutter analyze --no-pub
 flutter test --no-pub
 ```
 
-`lib/core` 包含网络、平台、主题和导航基础设施。`lib/features` 按账号、发现、日历、搜索、点播、直播、本地空间、个人资料和后台管理组织。界面位于 `ui`，状态和业务规则位于 `domain`，接口与持久化位于 `data`。应用组装入口为 `lib/app.dart`。
+`lib/core` 包含网络、平台、主题和导航基础设施。`lib/features` 按账号、发现、日历、搜索、点播、直播、个人资料和后台管理组织。界面位于 `ui`，状态和业务规则位于 `domain`，接口与持久化位于 `data`。应用组装入口为 `lib/app.dart`。
 
 版本名取自 `pubspec.yaml`。需要区分同一版本的候选包时，在构建命令中追加 `--build-number` 并指定递增整数。保留锁文件，勿将密钥、站点凭据、生成目录和安装包加入仓库。
 

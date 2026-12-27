@@ -130,6 +130,15 @@ Future<void> _settle() async {
 }
 
 void main() {
+  test('无确定播出时刻时不显示时间，带时区的时间使用北京时间', () {
+    for (final value in [null, '', ' ', '时间待定', '待定', '25:65', '2026-05-05']) {
+      expect(broadcastTime(value), isNull);
+    }
+    expect(broadcastTime('7:30'), '07:30');
+    expect(broadcastTime('2026-12-21T04:12:00Z'), '12:12');
+    expect(broadcastTime('2026-12-21T04:12:00+09:00'), '03:12');
+  });
+
   testWidgets('聚合放送可用时，Bangumi 失败保留说明和重试', (tester) async {
     final clock = _clockOf(() => beijing(_monday, hour: 8));
     final scheduler = _Scheduler();

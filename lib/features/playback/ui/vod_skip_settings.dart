@@ -17,8 +17,9 @@ class VodSkipSettings extends StatefulWidget {
 }
 
 class _VodSkipSettingsState extends State<VodSkipSettings> {
+  late final int _episode;
   late final _media = widget.controller.media;
-  late final _scope = widget.controller.personal.spaceKey;
+  late final String _scope;
   late final _config = widget.controller.skipConfiguration;
   late final _intro = TextEditingController(text: '${_config?.introTime ?? 0}');
   late final _outro = TextEditingController(text: '${_config?.outroTime ?? 0}');
@@ -26,16 +27,61 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
   bool _saving = false;
   String? _error;
 
-  Future<void> _save() async {
+  @override
+  void initState() {
+    super.initState();
+    _episode = widget.controller.selectedEpisode;
+    _scope = widget.controller.personal.spaceKey;
+  }
+
+  bool _isCurrent() {
+    final c = widget.controller;
+    if (_media != null &&
+        identical(_media, c.media) &&
+        _scope == c.personal.spaceKey &&
+        _episode == c.selectedEpisode &&
+        !c.switching) {
+      return true;
+    }
+    setState(() => _error = '播放内容或账号已切换，请重新打开设置');
+    return false;
+  }
+
+  void _mark(bool intro) {
+    if (!_isCurrent()) return;
     final controller = widget.controller;
-    final intro = int.tryParse(_intro.text);
-    final outro = int.tryParse(_outro.text);
-    if (_media == null ||
-        !identical(_media, controller.media) ||
-        _scope != controller.personal.spaceKey) {
-      setState(() => _error = '播放内容或账号已切换，请重新打开设置');
+    final duration = controller.duration;
+    final position = controller.position;
+    final knownDuration = duration != null && duration > Duration.zero;
+    if ((!intro && !knownDuration) ||
+        position <= Duration.zero ||
+        (knownDuration && position >= duration)) {
+      setState(() => _error = '请在影片播放或暂停时选择有效位置');
       return;
     }
+    // 片尾只存整秒，向上取整使起点不晚于标记位置，避免保存后立刻跳集。
+    final seconds = intro
+        ? position.inSeconds
+        : ((duration! - position).inMicroseconds /
+                  Duration.microsecondsPerSecond)
+              .ceil();
+    if (seconds == 0) {
+      setState(() => _error = '跳过时长需要至少一秒');
+      return;
+    }
+    setState(() {
+      editing = null;
+      (intro ? _intro : _outro).text = '$seconds';
+      _enabled = true;
+      _error = null;
+    });
+  }
+
+  Future<void> _save({bool remove = false}) async {
+    if (_saving || !_isCurrent()) return;
+    final controller = widget.controller;
+    final intro = remove ? 0 : int.tryParse(_intro.text);
+    final outro = remove ? 0 : int.tryParse(_outro.text);
     if (intro == null || outro == null || intro < 0 || outro < 0) {
       setState(() => _error = '请输入非负的整秒数');
       return;
@@ -54,16 +100,23 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
       _saving = true;
       _error = null;
     });
-    final ok = await controller.saveSkipConfiguration(
-      SkipConfigEntry(enable: _enabled, introTime: intro, outroTime: outro),
-    );
+    final deleting = intro == 0 && outro == 0;
+    final ok = deleting
+        ? await controller.deleteSkipConfiguration()
+        : await controller.saveSkipConfiguration(
+            SkipConfigEntry(
+              enable: _enabled,
+              introTime: intro,
+              outroTime: outro,
+            ),
+          );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
     } else {
       setState(() {
         _saving = false;
-        _error = '无法保存跳过设置，请重试';
+        _error = deleting ? '无法删除跳过设置，请重试' : '无法保存跳过设置，请重试';
       });
     }
   }
@@ -108,9 +161,18 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              '$name时长',
-              style: TextStyle(color: p.ink, fontWeight: FontWeight.bold),
+            child: TextButton(
+              key: ValueKey('$kind-mark'),
+              style: TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                foregroundColor: p.accent,
+                padding: EdgeInsets.zero,
+              ),
+              onPressed: _saving ? null : () => _mark(kind == 'intro'),
+              child: Text(
+                name,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ),
           control(-5),
@@ -154,6 +216,18 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
                   ),
           ),
           control(5),
+          IconButton(
+            key: ValueKey('$kind-clear'),
+            onPressed: _saving
+                ? null
+                : () => setState(() {
+                    editing = null;
+                    field.text = '0';
+                    _error = null;
+                  }),
+            tooltip: '清除$name',
+            icon: const Icon(Icons.delete_outline_rounded, size: 19),
+          ),
         ],
       ),
     );
@@ -187,7 +261,7 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
         timer('片尾', _outro),
         const SizedBox(height: 18),
         Text(
-          '以秒为单位调整，应用于本片同一来源的所有集数。续看时优先恢复已有进度。',
+          '点「片头」标记正片起点，点「片尾」标记片尾起点。保存后对本片当前来源的所有集数生效。',
           style: TextStyle(color: p.muted, fontSize: 13, height: 1.7),
         ),
         if (_error case final error?)
@@ -206,11 +280,16 @@ class _VodSkipSettingsState extends State<VodSkipSettings> {
               ),
               onPressed: _saving
                   ? null
-                  : () {
+                  : _config != null
+                  ? () => _save(remove: true)
+                  : () => setState(() {
                       _intro.text = '0';
                       _outro.text = '0';
-                    },
-              child: const Text('重置'),
+                      _enabled = false;
+                      editing = null;
+                      _error = null;
+                    }),
+              child: Text(_config != null ? '删除设置' : '重置'),
             ),
             const SizedBox(width: 10),
             Expanded(

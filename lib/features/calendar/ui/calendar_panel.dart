@@ -325,15 +325,6 @@ class _CalendarTile extends StatelessWidget {
   final DiscoveryApi? api;
   final String proxyType;
 
-  String _displayTime(String value) {
-    // 聚合排期的日界是北京时间；只转换带明确时区的时间戳。
-    if (!RegExp(r'T.*(?:Z|[+-]\d{2}:\d{2})$').hasMatch(value)) return value;
-    final parsed = DateTime.tryParse(value);
-    if (parsed == null) return value;
-    final beijing = parsed.toUtc().add(const Duration(hours: 8));
-    return '${beijing.hour.toString().padLeft(2, '0')}:${beijing.minute.toString().padLeft(2, '0')}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -342,8 +333,7 @@ class _CalendarTile extends StatelessWidget {
         [
           if (event.source.isNotEmpty) event.source,
           if (event.episode?.isNotEmpty ?? false) event.episode!,
-          if (!pending && (event.time?.isNotEmpty ?? false))
-            _displayTime(event.time!),
+          if (!pending) ?broadcastTime(event.time),
           if (event.stale) '排期可能有变',
         ].join(' · '),
     }..remove('');
@@ -389,4 +379,17 @@ class _CalendarTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 只展示确切的播出时刻，带时区的时间戳转换为北京时间。
+String? broadcastTime(String? raw) {
+  final value = raw?.trim() ?? '';
+  final clock = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$')
+      .firstMatch(value);
+  if (clock != null) return '${clock[1]!.padLeft(2, '0')}:${clock[2]}';
+  if (!value.contains(':')) return null;
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return null;
+  final time = parsed.isUtc ? parsed.add(const Duration(hours: 8)) : parsed;
+  return '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 }

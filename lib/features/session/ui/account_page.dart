@@ -340,9 +340,7 @@ class _AccountPageState extends State<AccountPage> {
                     ),
                   ),
                   Text(
-                    personal.spaceKey == 'local'
-                        ? '本地空间 · 仅保存在本机'
-                        : '${snapshot?.siteName ?? AppName.of(context)}　·　已登录',
+                    '${snapshot?.siteName ?? AppName.of(context)}　·　已登录',
                     style: TextStyle(color: p.muted),
                   ),
                 ],

@@ -230,13 +230,13 @@ void main() {
       expect(controller.snapshot, isNull);
     });
 
-    test('旧资料回读或保存晚于切换时不得覆盖本地空间', () async {
+    test('退出后迟到的读写不覆盖访客资料', () async {
       final repo = InMemoryPersonalRepository();
       final controller = _controller(repo);
       await controller.upsertRecord(_record('a', '1'));
       final oldRead = controller.restore();
       final oldWrite = controller.upsertRecord(_record('a', '2'));
-      controller.bind(spaceKey: 'local', accountId: 'local');
+      controller.bind(spaceKey: 'guest', accountId: 'guest');
       expect(controller.snapshot, isNull);
       await oldRead;
       await oldWrite;

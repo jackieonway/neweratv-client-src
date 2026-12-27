@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/navigation/app_destination.dart';
 import 'package:neweratv/core/theme/player_v2.dart';
-import 'package:neweratv/features/live/data/live_models.dart';
 import 'package:neweratv/features/live/domain/live_controller.dart';
 import 'package:neweratv/features/live/ui/live_page.dart';
 import 'package:neweratv/features/shell/player_navigation.dart';
 
+import '../support/live_fixtures.dart';
 import '../support/media_fixtures.dart' show FakeMediaAdapter;
 import '../support/ui_capture.dart';
 
@@ -35,23 +35,8 @@ void main() {
         final controller = LiveController(
           adapterFactory: () => FakeMediaAdapter(),
           cookieResolver: () => null,
-          localResolver: LocalLiveResolver(
-            sources: () => [
-              const LiveSourceEntry(
-                key: 'main',
-                name: '中国频道',
-                url: 'https://example.invalid/main',
-              ),
-              const LiveSourceEntry(
-                key: 'other',
-                name: '备用',
-                url: 'https://example.invalid/other',
-              ),
-            ],
-            fetchContent: (url) async =>
-                '#EXTM3U\n${[for (final (i, n) in names.indexed) '#EXTINF:-1 group-title="${n.startsWith('CCTV') ? '央视' : '其他'}",${url.endsWith('other') ? '备用' : ''}$n\nhttps://example.invalid/$i.m3u8'].join('\n')}',
-          ),
-        )..bind(localMode: true);
+          api: previewChannels(names),
+        );
         addTearDown(controller.dispose);
         await t.pumpWidget(
           MaterialApp(

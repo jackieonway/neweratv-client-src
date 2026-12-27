@@ -7,6 +7,7 @@ class DiscoveryItem {
     required this.rate,
     required this.year,
     this.category = '',
+    this.genres = '',
     this.sourceId = '',
     this.sourceName = '',
   });
@@ -17,6 +18,7 @@ class DiscoveryItem {
   final String rate;
   final String year;
   final String category;
+  final String genres;
   String get caption => [
     if (year.isNotEmpty) year,
     if (category.isNotEmpty) category,

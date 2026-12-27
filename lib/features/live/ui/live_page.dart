@@ -47,6 +47,7 @@ class _LivePageState extends State<LivePage> {
       await ImmersivePlayback.open(
         context,
         ImmersivePlayback(
+          playerVolume: controller.volume,
           output: output,
           listenable: Listenable.merge([
             controller,

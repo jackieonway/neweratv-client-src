@@ -19,19 +19,12 @@ import 'features/calendar/domain/calendar_controller.dart';
 import 'features/discovery/data/discovery_api.dart';
 import 'features/discovery/data/discovery_models.dart';
 import 'features/discovery/domain/discovery_controller.dart';
-import 'features/local/data/local_repository.dart';
-import 'features/local/data/local_models.dart';
-import 'features/local/data/space_mode.dart';
-import 'features/local/domain/local_space_controller.dart';
-import 'features/local/domain/subscription_fetcher.dart';
 import 'features/admin/data/admin_api.dart';
 import 'features/admin/domain/admin_controller.dart';
 import 'features/admin/ui/admin_shell_page.dart';
 import 'features/live/data/live_api.dart';
-import 'features/live/data/live_models.dart';
 import 'features/live/domain/live_controller.dart';
 import 'features/playback/data/detail_api.dart';
-import 'features/playback/data/local_detail.dart';
 import 'features/playback/data/playback_models.dart';
 import 'features/playback/data/playback_preferences.dart';
 import 'features/playback/data/preferences_api.dart';
@@ -46,7 +39,6 @@ import 'features/playback/ui/detail_page.dart';
 import 'features/profile/data/personal_api.dart';
 import 'features/profile/data/personal_repository.dart';
 import 'features/profile/domain/personal_controller.dart';
-import 'features/search/data/local_search.dart';
 import 'features/search/data/search_api.dart';
 import 'features/search/domain/search_controller.dart';
 import 'features/session/domain/session_controller.dart';
@@ -60,7 +52,6 @@ class NewEraTVApp extends StatefulWidget {
     super.key,
     this.playbackRepository,
     this.sessionController,
-    this.localSpaceController,
     this.themeModeStore,
     this.apiTransport,
     this.personalController,
@@ -73,7 +64,6 @@ class NewEraTVApp extends StatefulWidget {
   /// 测试或入口可注入受控会话；缺省时用内存仓储，避免测试触发平台插件。
   final PlaybackPreferencesRepository? playbackRepository;
   final SessionController? sessionController;
-  final LocalSpaceController? localSpaceController;
   final ThemeModeStore? themeModeStore;
   final ApiTransport? apiTransport;
   final PersonalController? personalController;
@@ -88,7 +78,6 @@ class NewEraTVApp extends StatefulWidget {
 
 class _NewEraTVAppState extends State<NewEraTVApp> {
   late final SessionController _session;
-  late final LocalSpaceController _localSpace;
   late final PersonalController _personal;
   late final DiscoveryController _discovery;
   late final CalendarController<AnimeLoad> _animeCalendar;
@@ -98,7 +87,6 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
   late final LiveController _live;
   late final AppLifecycleListener _liveLifecycle;
   late final bool _ownsSession;
-  late final bool _ownsLocalSpace;
   late final bool _ownsPersonal;
   late final bool _ownsDiscovery;
   late final bool _ownsAnimeCalendar;
@@ -135,15 +123,6 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
           url.origin == _session.base?.origin &&
           cookie == _session.snapshot?.cookie,
     );
-
-    final localProvided = widget.localSpaceController;
-    _ownsLocalSpace = localProvided == null;
-    _localSpace =
-        localProvided ??
-        LocalSpaceController(
-          fetcher: HttpSubscriptionFetcher(transport),
-          repository: InMemoryLocalRepository(),
-        );
 
     final personalProvided = widget.personalController;
     _ownsPersonal = personalProvided == null;
@@ -191,21 +170,13 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     _ownsSearch = searchProvided == null;
     _search =
         searchProvided ??
-        SearchCoordinator(
-          localClient: LocalSearchClient(transport),
-          sourcesResolver: () =>
-              _localSpace.snapshot?.sources ?? const <LocalSearchSource>[],
-          cookieResolver: () => _session.snapshot?.cookie,
-        );
+        SearchCoordinator(cookieResolver: () => _session.snapshot?.cookie);
 
     _session.addListener(_syncPersonalBinding);
-    _localSpace.addListener(_syncPersonalBinding);
     _playbackPrefs = PlaybackPreferencesController(
       repository:
           widget.playbackRepository ?? InMemoryPlaybackPreferencesRepository(),
-      cookieResolver: () => _localSpace.mode == AppSpaceMode.local
-          ? null
-          : _session.snapshot?.cookie,
+      cookieResolver: () => _session.snapshot?.cookie,
       spaceKey: 'guest',
     );
     _live = LiveController(
@@ -218,23 +189,6 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
           : VideoPlayerMediaAdapter(),
       personal: _personal,
       cookieResolver: () => _session.snapshot?.cookie,
-      localResolver: LocalLiveResolver(
-        sources: () =>
-            (_localSpace.snapshot?.liveSources ?? const <LocalLiveSource>[])
-                .map(
-                  (item) => LiveSourceEntry(
-                    key: item.key,
-                    name: item.name,
-                    url: item.url,
-                    ua: item.ua,
-                    epg: item.epg,
-                    from: item.from,
-                    disabled: item.disabled,
-                  ),
-                )
-                .toList(),
-        fetchContent: (url) => fetchLiveM3UContent(_transport, url),
-      ),
       proxyBaseResolver: () => _session.base,
     );
     _playbackPrefs.addListener(_syncLiveRecoveryPreference);
@@ -247,13 +201,8 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
 
   String? _activeSpace;
   void _syncPersonalBinding() {
-    final localMode =
-        _session.isAuthenticated && _localSpace.mode == AppSpaceMode.local;
     final session = _session.isAuthenticated ? _session.snapshot : null;
-    if (localMode) {
-      _personal.setApi(null);
-      _personal.bind(spaceKey: 'local', accountId: 'local', cookie: null);
-    } else if (session != null && session.loggedIn && session.hasCookie) {
+    if (session != null && session.loggedIn && session.hasCookie) {
       final base = _session.base;
       _personal.setApi(base == null ? null : PersonalApi(_transport, base));
       _personal.bind(
@@ -272,7 +221,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
       _activeSpace = _personal.spaceKey;
       if (_personal.snapshot == null) unawaited(_personal.restore());
     }
-    final base = localMode || session == null ? null : _session.base;
+    final base = session == null ? null : _session.base;
     final config = base == null ? null : _session.config;
     _discovery.bind(
       api: base == null
@@ -299,11 +248,11 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     );
 
     // 日历绑定：签名（站点+Cookie）变化才刷新，避免重复请求。
-    final calendarApi = (base == null || localMode)
+    final calendarApi = base == null
         ? null
         : CalendarApi(_transport, base, _calendarClock);
-    final cookie = localMode ? null : _session.snapshot?.cookie;
-    final signature = '${base?.toString() ?? 'local'}|${cookie ?? ''}';
+    final cookie = session?.cookie;
+    final signature = '${base?.toString() ?? 'guest'}|${cookie ?? ''}';
     _calendarApi = calendarApi;
     _calendarCookie = cookie;
     if (signature != _calendarSignature) {
@@ -312,13 +261,9 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
       unawaited(_bangumiCalendar.refresh());
     }
 
-    // 搜索绑定：站点模式挂 API，本地模式不持有任何站点私有接口。
-    _search.localMode = localMode;
-    _search.siteApi = (base == null || localMode)
-        ? null
-        : SearchApi(_transport, base);
+    _search.siteApi = base == null ? null : SearchApi(_transport, base);
     if (changed) {
-      // 模式切换后旧结果语义失效，清空防止串源。
+      // 账号或站点变化时清空旧结果。
       _search.clear();
     }
 
@@ -326,17 +271,14 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     final prefsSpaceKey = _personal.spaceKey;
     _playbackPrefs.bind(
       nextSpaceKey: prefsSpaceKey,
-      nextApi: (base == null || localMode)
-          ? null
-          : PreferencesApi(_transport, base),
+      nextApi: base == null ? null : PreferencesApi(_transport, base),
     );
     if (!_playbackPrefs.loaded) {
       unawaited(_playbackPrefs.load());
     }
 
-    // 直播绑定：站点模式挂 /api/live，本地模式走订阅 M3U 直连。
-    _live.api = (base == null || localMode) ? null : LiveApi(_transport, base);
-    _live.bind(localMode: localMode, reset: changed);
+    _live.api = base == null ? null : LiveApi(_transport, base);
+    if (changed) _live.reset();
   }
 
   /// 无站点/未登录时 api 为 null：抛鉴权异常走「登录后可查看」分支。
@@ -360,9 +302,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
   @override
   void dispose() {
     _session.removeListener(_syncPersonalBinding);
-    _localSpace.removeListener(_syncPersonalBinding);
     if (_ownsSession) _session.dispose();
-    if (_ownsLocalSpace) _localSpace.dispose();
     if (_ownsPersonal) _personal.dispose();
     if (_ownsDiscovery) _discovery.dispose();
     if (_ownsAnimeCalendar) _animeCalendar.dispose();
@@ -387,7 +327,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
         darkTheme: AppTheme.dark(),
         themeMode: _themeController.mode,
         builder: (context, child) => ListenableBuilder(
-          listenable: Listenable.merge([_session, _localSpace]),
+          listenable: _session,
           child: child,
           builder: (context, navigator) => WorkspaceNavigation(
             openDetail: (ctx, target) =>
@@ -408,7 +348,6 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
           preferences: _playbackPrefs,
           themeController: _themeController,
           sessionController: _session,
-          localSpaceController: _localSpace,
           personalController: _personal,
           discoveryController: _discovery,
           animeCalendarController: _animeCalendar,
@@ -424,7 +363,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     );
   }
 
-  /// 打开详情/播放路由：按模式绑定详情加载器，每次打开创建独立控制器。
+  /// 打开详情/播放路由：每次打开创建独立的站点详情控制器。
   void _openPlayback(
     BuildContext context,
     PlaybackTarget target, {
@@ -432,36 +371,26 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
   }) {
     final playbackScope = _personal.spaceKey;
     final playbackSite = _session.base;
-    final localMode = _localSpace.mode == AppSpaceMode.local;
     bool isPlaybackScopeCurrent() =>
         mounted &&
         _session.base == playbackSite &&
         playbackScope == _personal.spaceKey &&
-        _session.isAuthenticated &&
-        localMode == (_localSpace.mode == AppSpaceMode.local);
+        _session.isAuthenticated;
     void onPlaybackUnauthorized() {
       if (isPlaybackScopeCurrent()) _session.handleUnauthorized();
     }
 
-    final DetailLoader loader;
-    if (localMode) {
-      loader = LocalDetailLoader(
-        LocalDetailClient(_transport),
-        () => _localSpace.snapshot?.sources ?? const <LocalSearchSource>[],
-      );
-    } else {
-      final base = playbackSite;
-      loader = SiteDetailLoader(
-        base == null ? null : DetailApi(_transport, base),
-        () => isPlaybackScopeCurrent() ? _session.snapshot?.cookie : null,
-        onUnauthorized: onPlaybackUnauthorized,
-      );
-    }
+    final base = playbackSite;
+    final loader = SiteDetailLoader(
+      base == null ? null : DetailApi(_transport, base),
+      () => isPlaybackScopeCurrent() ? _session.snapshot?.cookie : null,
+      onUnauthorized: onPlaybackUnauthorized,
+    );
     final controller = PlaybackController(
       loader: loader,
       canWriteProgress: isPlaybackScopeCurrent,
       lookupSourceCandidates: (title) async {
-        if (localMode || playbackSite == null || !isPlaybackScopeCurrent()) {
+        if (playbackSite == null || !isPlaybackScopeCurrent()) {
           return const [];
         }
         if (target.alternatives != null && title == target.title) {
@@ -473,18 +402,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
         ).aggregate(title, _session.snapshot?.cookie);
         if (!isPlaybackScopeCurrent()) return const [];
         return results
-            .map(
-              (item) => PlaybackTarget(
-                source: item.source,
-                episodeCount: item.episodes.length,
-                id: item.id,
-                title: item.title,
-                poster: item.poster,
-                sourceName: item.sourceName,
-                year: item.year,
-                searchTitle: title,
-              ),
-            )
+            .map((item) => PlaybackTarget.fromResult(item, searchTitle: title))
             .toList(growable: false);
       },
       personal: _personal,
@@ -501,14 +419,8 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
       sourceCandidates: (title, excludeSource) => _search.results
           .where((item) => item.title == title && item.source != excludeSource)
           .map(
-            (item) => PlaybackTarget(
-              source: item.source,
-              episodeCount: item.episodes.length,
-              id: item.id,
-              title: item.title,
-              poster: item.poster,
-              sourceName: item.sourceName,
-              year: item.year,
+            (item) => PlaybackTarget.fromResult(
+              item,
               searchTitle: _search.query.isEmpty ? title : _search.query,
             ),
           )
@@ -521,7 +433,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
           controller: controller,
           target: target,
           discovery: _discovery,
-          scopeChanges: Listenable.merge([_session, _personal, _localSpace]),
+          scopeChanges: Listenable.merge([_session, _personal]),
           isScopeCurrent: isPlaybackScopeCurrent,
         ),
       ),
@@ -562,8 +474,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
   void _openAdmin(BuildContext context) {
     final base = _session.base;
     final snapshot = _session.snapshot;
-    if (_localSpace.mode == AppSpaceMode.local ||
-        base == null ||
+    if (base == null ||
         snapshot == null ||
         !snapshot.loggedIn ||
         !snapshot.capabilities.canAccessAdmin) {

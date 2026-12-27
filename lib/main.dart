@@ -7,9 +7,6 @@ import 'app.dart';
 import 'core/platform/app_platform.dart';
 import 'core/network/api_transport.dart';
 import 'core/theme/file_theme_mode_store.dart';
-import 'features/local/data/local_repository.dart';
-import 'features/local/domain/local_space_controller.dart';
-import 'features/local/domain/subscription_fetcher.dart';
 import 'features/profile/data/personal_repository.dart';
 import 'features/profile/domain/personal_controller.dart';
 import 'features/session/data/auth_api.dart';
@@ -34,11 +31,6 @@ Future<void> main() async {
         ? SecureSessionStore()
         : LazyFileSessionStore(),
   );
-  final localSpace = LocalSpaceController(
-    fetcher: HttpSubscriptionFetcher(transport),
-    repository: LazyFileLocalRepository(),
-  );
-  await localSpace.restore();
   final personal = PersonalController(
     repository: LazyFilePersonalRepository(),
     spaceKey: 'guest',
@@ -50,7 +42,6 @@ Future<void> main() async {
       themeModeStore: FileThemeModeStore(),
       playbackRepository: FilePlaybackPreferencesRepository(),
       sessionController: session,
-      localSpaceController: localSpace,
       personalController: personal,
     ),
   );

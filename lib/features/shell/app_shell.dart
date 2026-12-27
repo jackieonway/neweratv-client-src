@@ -15,8 +15,6 @@ import '../discovery/ui/library_page.dart';
 import '../live/domain/live_controller.dart';
 import '../live/ui/live_page.dart';
 import '../live/ui/live_playback_back_scope.dart';
-import '../local/domain/local_space_controller.dart';
-import '../local/ui/local_space_page.dart';
 import '../playback/playback_launcher.dart';
 import '../playback/domain/playback_preferences_controller.dart';
 import '../profile/domain/personal_controller.dart';
@@ -24,7 +22,6 @@ import '../search/domain/search_controller.dart';
 import '../search/ui/search_page.dart';
 import '../session/domain/session_controller.dart';
 import '../session/models/session_snapshot.dart';
-import '../local/data/space_mode.dart';
 import '../session/ui/account_page.dart';
 import '../settings/settings_page.dart';
 import 'destination_header.dart';
@@ -36,7 +33,6 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.themeController,
     required this.sessionController,
-    required this.localSpaceController,
     required this.personalController,
     required this.discoveryController,
     required this.animeCalendarController,
@@ -52,7 +48,6 @@ class AppShell extends StatefulWidget {
 
   final ThemeModeController themeController;
   final SessionController sessionController;
-  final LocalSpaceController localSpaceController;
   final PersonalController personalController;
   final DiscoveryController discoveryController;
   final CalendarController<AnimeLoad> animeCalendarController;
@@ -240,31 +235,23 @@ class AppShellState extends State<AppShell> {
   );
 
   Widget _buildContent() => ListenableBuilder(
-    listenable: Listenable.merge([
-      widget.sessionController,
-      widget.localSpaceController,
-    ]),
+    listenable: widget.sessionController,
     builder: (context, _) {
       final authenticated = widget.sessionController.isAuthenticated;
-      final local =
-          authenticated &&
-          widget.localSpaceController.mode == AppSpaceMode.local;
       final role = widget.sessionController.isAuthenticated
           ? widget.sessionController.snapshot?.capabilities.role.label
           : null;
       final canManage =
-          !local &&
           role != null &&
           (widget.sessionController.snapshot?.capabilities.canAccessAdmin ??
               false);
-      final openDevices = !local && widget.canOpenDevices?.call() == true
+      final openDevices = widget.canOpenDevices?.call() == true
           ? widget.devicesLauncher
           : null;
       final page = switch (_selected) {
         AppDestination.home => HomePage(
           key: ValueKey(widget.discoveryController.siteId),
-          connect: () =>
-              _select(local ? AppDestination.search : AppDestination.profile),
+          connect: () => _select(AppDestination.profile),
           openSearch: authenticated
               ? () => _select(AppDestination.search)
               : null,
@@ -327,18 +314,10 @@ class AppShellState extends State<AppShell> {
           openDevices: openDevices,
         ),
         AppDestination.settings => SettingsPage(
-          openSpace: authenticated
-              ? () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        LocalSpacePage(controller: widget.localSpaceController),
-                  ),
-                )
-              : null,
           preferences: widget.preferences,
           openAdmin: canManage ? widget.adminLauncher : null,
           openDevices: openDevices,
-          openAccount: local ? null : () => _select(AppDestination.profile),
+          openAccount: () => _select(AppDestination.profile),
           themeController: widget.themeController,
         ),
       };

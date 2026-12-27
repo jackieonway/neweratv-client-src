@@ -115,6 +115,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       await ImmersivePlayback.open(
         context,
         ImmersivePlayback(
+          playerVolume: controller.volume,
           output: output,
           listenable: Listenable.merge([controller, controller.preferences]),
           surface: _videoSurface,
@@ -472,7 +473,7 @@ class VodTransport extends StatelessWidget {
               () => openVodSpeed(context, c),
               key: const ValueKey('player-speed'),
             ),
-            stageAction('选集', episodes),
+            if (volume != null) stageAction('选集', episodes),
             if (volume == null)
               stageButton(Icons.fullscreen, '全屏', fullscreen)
             else

@@ -55,7 +55,7 @@ class _DestinationHeaderState extends State<DestinationHeader> {
       builder: (ctx) => AlertDialog(
         key: const ValueKey<String>(DestinationHeader.infoDialogTag),
         title: Text('${widget.title}说明'),
-        content: const Text('在「我的」连接站点，或在「设置」添加本地订阅。使用搜索查找片源，播放进度保存在当前空间。'),
+        content: const Text('在「我的」连接站点并登录，搜索影片后即可播放。观看进度按站点和账号保存。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),

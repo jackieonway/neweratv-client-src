@@ -1,3 +1,5 @@
+import '../../search/data/search_models.dart';
+
 /// 点播目标身份。点播身份永远 `source+id`，标题仅用于找回候选。
 class PlaybackTarget {
   const PlaybackTarget({
@@ -8,11 +10,41 @@ class PlaybackTarget {
     this.poster = '',
     this.sourceName = '',
     this.year = '',
+    this.description = '',
+    this.category = '',
+    this.genres = '',
     this.episode,
     this.alternatives,
     this.episodeCount,
   });
 
+  factory PlaybackTarget.fromResult(
+    SearchResult item, {
+    String? searchTitle,
+    String? poster,
+    String? category,
+    String? genres,
+    List<PlaybackTarget>? alternatives,
+  }) => PlaybackTarget(
+    source: item.source,
+    id: item.id,
+    title: item.title,
+    searchTitle: searchTitle ?? item.title,
+    poster: (poster?.isNotEmpty ?? false) ? poster! : item.poster,
+    sourceName: item.sourceName,
+    year: item.year,
+    description: item.desc ?? '',
+    category: (item.typeName?.trim().isNotEmpty ?? false)
+        ? item.typeName!.trim()
+        : category ?? '',
+    genres: (item.className?.trim().isNotEmpty ?? false)
+        ? item.className!.trim()
+        : genres ?? '',
+    episodeCount: item.episodes.length,
+    alternatives: alternatives,
+  );
+
+  final String description, category, genres;
   final String source;
   final String id;
   final String title;
@@ -39,6 +71,7 @@ class PlaybackMedia {
     required this.episodes,
     required this.episodeTitles,
     this.desc = '',
+    this.genres = '',
     this.doubanId,
     this.category = '',
     this.score = '',
@@ -54,7 +87,7 @@ class PlaybackMedia {
   final List<String> episodeTitles;
   final String desc;
   final int? doubanId;
-  final String category, score;
+  final String category, genres, score;
 
   int get episodeCount => episodes.length;
 

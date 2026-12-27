@@ -28,13 +28,11 @@ class PersonalDataPage extends StatefulWidget {
     this.live,
     this.onLive,
     this.onSearch,
-    this.embedded = false,
     this.section,
   });
   final PlaybackLauncher? playbackLauncher;
   final ValueChanged<FavoriteEntry>? onLive;
   final ValueChanged<String>? onSearch;
-  final bool embedded;
   final PersonalSection? section;
 
   void play(
@@ -266,8 +264,7 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
     }
     return Scaffold(
       appBar: AppBar(
-        automaticallyImplyLeading: !widget.embedded,
-        title: Text(widget.embedded ? '本地资料库' : '我的资料库'),
+        title: const Text('我的资料库'),
         actions: controller.api == null
             ? null
             : [
