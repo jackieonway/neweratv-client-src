@@ -18,11 +18,13 @@ class PersonalApi {
     String path, {
     String? cookie,
     String? body,
+    String? version,
   }) => _transport.send(
     ApiRequest(
       method: method,
       url: SiteUrl.endpoint(_base, path),
       headers: <String, String>{
+        'X-Personal-Version': ?version,
         'Accept': 'application/json',
         if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
         if (body != null) 'Content-Type': 'application/json',
@@ -46,7 +48,18 @@ class PersonalApi {
     );
   }
 
-  Future<Map<String, dynamic>> _fetchMap(String path, String cookie) async {
+  String? _version(ApiResponse response) {
+    for (final header in response.headers.entries) {
+      if (header.key.toLowerCase() == 'x-personal-version') return header.value;
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _fetchMap(
+    String path,
+    String cookie, [
+    void Function(String?)? onVersion,
+  ]) async {
     final response = await _send('GET', path, cookie: cookie);
     _ensureSuccess(response, path);
     final json = response.jsonBody;
@@ -56,6 +69,7 @@ class PersonalApi {
         message: '个人数据返回格式无效',
       );
     }
+    onVersion?.call(_version(response));
     return json;
   }
 
@@ -80,24 +94,42 @@ class PersonalApi {
   Future<void> _write(
     String path,
     String cookie,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) async {
     final response = await _send(
       'POST',
       path,
       cookie: cookie,
       body: jsonEncode(payload),
+      version: version,
     );
     _ensureSuccess(response, path);
+    confirmed?.call(_version(response));
   }
 
-  Future<void> _delete(String path, String cookie) async {
-    final response = await _send('DELETE', path, cookie: cookie);
+  Future<void> _delete(
+    String path,
+    String cookie, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) async {
+    final response = await _send(
+      'DELETE',
+      path,
+      cookie: cookie,
+      version: version,
+    );
     _ensureSuccess(response, path);
+    confirmed?.call(_version(response));
   }
 
-  Future<Map<String, PlayRecordEntry>> fetchRecords(String cookie) async {
-    final raw = await _fetchMap('/api/playrecords', cookie);
+  Future<Map<String, PlayRecordEntry>> fetchRecords(
+    String cookie, {
+    void Function(String?)? onVersion,
+  }) async {
+    final raw = await _fetchMap('/api/playrecords', cookie, onVersion);
     return raw.map(
       (key, value) => MapEntry<String, PlayRecordEntry>(
         key,
@@ -106,21 +138,49 @@ class PersonalApi {
     );
   }
 
-  Future<void> writeRecord(String cookie, String key, PlayRecordEntry record) =>
-      _write('/api/playrecords', cookie, <String, dynamic>{
-        'key': key,
-        'record': record.toJson(),
-      });
+  Future<void> writeRecord(
+    String cookie,
+    String key,
+    PlayRecordEntry record, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) => _write(
+    '/api/playrecords',
+    cookie,
+    <String, dynamic>{'key': key, 'record': record.toJson()},
+    version: version,
+    confirmed: confirmed,
+  );
 
-  Future<void> deleteRecord(String cookie, String key) =>
-      _delete('/api/playrecords?key=${Uri.encodeComponent(key)}', cookie);
+  Future<void> deleteRecord(
+    String cookie,
+    String key, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) => _delete(
+    '/api/playrecords?key=${Uri.encodeComponent(key)}',
+    cookie,
+    version: version,
+    confirmed: confirmed,
+  );
 
   /// 仅播放记录支持无键整栏清空；收藏不提供此操作。
-  Future<void> clearRecords(String cookie) =>
-      _delete('/api/playrecords', cookie);
+  Future<void> clearRecords(
+    String cookie, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) => _delete(
+    '/api/playrecords',
+    cookie,
+    version: version,
+    confirmed: confirmed,
+  );
 
-  Future<Map<String, FavoriteEntry>> fetchFavorites(String cookie) async {
-    final raw = await _fetchMap('/api/favorites', cookie);
+  Future<Map<String, FavoriteEntry>> fetchFavorites(
+    String cookie, {
+    void Function(String?)? onVersion,
+  }) async {
+    final raw = await _fetchMap('/api/favorites', cookie, onVersion);
     return raw.map(
       (key, value) => MapEntry<String, FavoriteEntry>(
         key,
@@ -132,14 +192,28 @@ class PersonalApi {
   Future<void> writeFavorite(
     String cookie,
     String key,
-    FavoriteEntry favorite,
-  ) => _write('/api/favorites', cookie, <String, dynamic>{
-    'key': key,
-    'favorite': favorite.toJson(),
-  });
+    FavoriteEntry favorite, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) => _write(
+    '/api/favorites',
+    cookie,
+    <String, dynamic>{'key': key, 'favorite': favorite.toJson()},
+    version: version,
+    confirmed: confirmed,
+  );
 
-  Future<void> deleteFavorite(String cookie, String key) =>
-      _delete('/api/favorites?key=${Uri.encodeComponent(key)}', cookie);
+  Future<void> deleteFavorite(
+    String cookie,
+    String key, {
+    String? version,
+    void Function(String?)? confirmed,
+  }) => _delete(
+    '/api/favorites?key=${Uri.encodeComponent(key)}',
+    cookie,
+    version: version,
+    confirmed: confirmed,
+  );
 
   Future<List<String>> fetchHistory(String cookie) =>
       _fetchList('/api/searchhistory', cookie);

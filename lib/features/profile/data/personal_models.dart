@@ -152,7 +152,13 @@ class SkipConfigEntry {
 
 /// 单个空间的个人资料快照。
 class PersonalSnapshot {
+  // 集合快照版本及本机后来成功写入的单项版本。
+  final Map<String, String> versions;
+  String? versionFor(String path, String key) =>
+      versions['$path/$key'] ?? versions[path];
+
   const PersonalSnapshot({
+    this.versions = const {},
     this.records = const <String, PlayRecordEntry>{},
     this.favorites = const <String, FavoriteEntry>{},
     this.history = const <String>[],
@@ -167,12 +173,14 @@ class PersonalSnapshot {
   final Map<String, SkipConfigEntry> skipConfigs;
 
   PersonalSnapshot copyWith({
+    Map<String, String>? versions,
     Map<String, PlayRecordEntry>? records,
     Map<String, FavoriteEntry>? favorites,
     List<String>? history,
     Map<String, int>? historySearchedAt,
     Map<String, SkipConfigEntry>? skipConfigs,
   }) => PersonalSnapshot(
+    versions: versions ?? this.versions,
     records: records ?? this.records,
     favorites: favorites ?? this.favorites,
     history: history ?? this.history,
@@ -181,6 +189,7 @@ class PersonalSnapshot {
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
+    if (versions.isNotEmpty) 'versions': versions,
     'records': records.map((key, value) => MapEntry(key, value.toJson())),
     'favorites': favorites.map((key, value) => MapEntry(key, value.toJson())),
     'history': history,
@@ -232,6 +241,7 @@ class PersonalSnapshot {
         : <String>[];
     final timestamps = json['historySearchedAt'];
     return PersonalSnapshot(
+      versions: Map<String, String>.from(json['versions'] as Map? ?? const {}),
       records: records,
       favorites: favorites,
       history: history,
