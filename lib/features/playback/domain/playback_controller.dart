@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 
 import '../../../core/network/api_failure.dart';
@@ -122,6 +123,7 @@ class PlaybackController extends ChangeNotifier {
   bool _resumeApplied = false;
   String _searchTitle = '';
   Duration _lastSavedAt = Duration.zero;
+  PlayRecordEntry? _progressBase;
   bool _recordExists = false;
   int _recordEpisode = 0;
 
@@ -225,6 +227,7 @@ class PlaybackController extends ChangeNotifier {
     }
     // 观看记录决定默认集与恢复点；显式选集（target.episode）优先。
     final record = personal.snapshot?.records[media.key];
+    _progressBase = record;
     _recordExists = record != null;
     _recordEpisode = record?.index ?? 0;
     final explicit = target.episode;
@@ -288,7 +291,7 @@ class PlaybackController extends ChangeNotifier {
   }
 
   /// 显式选择某集（0 起）。恢复点只属于旧记录集，换集从零开始。
-  Future<void> selectEpisode(int index) async {
+  Future<void> selectEpisode(int index, {bool automatic = false}) async {
     final media = _media;
     if (media == null || !media.hasEpisode(index)) {
       // 缺集请求：不覆盖旧进度。
@@ -301,6 +304,12 @@ class PlaybackController extends ChangeNotifier {
     }
     final seq = ++_seq;
     _cancelSwitch();
+    if (_position > Duration.zero &&
+        (_phase == PlaybackPhase.playing || _phase == PlaybackPhase.paused)) {
+      await savePosition();
+      if (_disposed || seq != _seq) return;
+    }
+    if (!automatic) _progressBase = personal.snapshot?.records[media.key];
     _selectedEpisode = index;
     _resetEpisodeSession();
     notifyListeners();
@@ -359,7 +368,12 @@ class PlaybackController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (index == _selectedEpisode && _resumeApplied) return;
+    if (index == _selectedEpisode &&
+        _resumeApplied &&
+        mapEquals(record.toJson(), _progressBase?.toJson())) {
+      return;
+    }
+    _progressBase = record;
     final seq = ++_seq;
     _cancelSwitch();
     _selectedEpisode = index;
@@ -515,17 +529,21 @@ class PlaybackController extends ChangeNotifier {
       await pause();
       return;
     }
-    await selectEpisode(next);
+    await selectEpisode(next, automatic: true);
   }
 
   void _startAutosave(int seq) {
     _autosaveTimer?.cancel();
     // 5 秒周期补写：离开/中断时进度丢失上限不超过验收阈值 5 秒。
-    _autosaveTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+    _autosaveTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
       if (seq != _seq || _disposed) return;
       if (_phase != PlaybackPhase.playing) return;
-      if ((_position - _lastSavedAt).abs() < const Duration(seconds: 2)) return;
-      await savePosition();
+      final upload = timer.tick % 3 == 0;
+      if ((_position - _lastSavedAt).abs() < const Duration(seconds: 2)) {
+        if (upload) personal.flushPending();
+        return;
+      }
+      await savePosition(upload: upload);
     });
   }
 
@@ -725,6 +743,7 @@ class PlaybackController extends ChangeNotifier {
       _resumeApplied = carried > Duration.zero;
       _error = null;
       final record = personal.snapshot?.records[next.key];
+      _progressBase = record;
       _recordExists = record != null;
       _recordEpisode = record?.index ?? 0;
       _phase = paused ? PlaybackPhase.paused : PlaybackPhase.playing;
@@ -793,6 +812,7 @@ class PlaybackController extends ChangeNotifier {
 
   /// 写观看记录。缺集（所选集已不在 episodes 内）直接拒绝，不覆盖旧进度。
   Future<bool> _writeRecord({
+    required bool upload,
     required PlaybackMedia media,
     required int index,
     required Duration position,
@@ -815,13 +835,24 @@ class PlaybackController extends ChangeNotifier {
       saveTime: DateTime.now().millisecondsSinceEpoch,
       searchTitle: _searchTitle,
     );
-    return personal.upsertRecord(record);
+    // 回前台可能已经采用其他设备的进度，旧播放器不能再用当前时间覆盖它。
+    final saved = await personal.upsertRecord(
+      record,
+      upload: upload,
+      canSave: () => mapEquals(
+        personal.snapshot?.records[media.key]?.toJson(),
+        _progressBase?.toJson(),
+      ),
+    );
+    if (saved && _media == media) _progressBase = record;
+    return saved;
   }
 
-  Future<bool> savePosition() async {
+  Future<bool> savePosition({bool upload = true}) async {
     final media = _media;
     if (media == null) return false;
     return _writeRecord(
+      upload: upload,
       media: media,
       index: _selectedEpisode,
       position: _position,

@@ -194,7 +194,10 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     _playbackPrefs.addListener(_syncLiveRecoveryPreference);
     _liveLifecycle = AppLifecycleListener(
       onPause: () => _live.setForeground(false),
-      onResume: () => _live.setForeground(true),
+      onResume: () {
+        _live.setForeground(true);
+        unawaited(_personal.refresh());
+      },
     );
     _syncPersonalBinding();
   }
@@ -219,7 +222,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
     final changed = _activeSpace != _personal.spaceKey;
     if (changed) {
       _activeSpace = _personal.spaceKey;
-      if (_personal.snapshot == null) unawaited(_personal.restore());
+      unawaited(_personal.startAutoSync());
     }
     final base = session == null ? null : _session.base;
     final config = base == null ? null : _session.config;
@@ -303,6 +306,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
   void dispose() {
     _session.removeListener(_syncPersonalBinding);
     if (_ownsSession) _session.dispose();
+    _personal.stopAutoSync();
     if (_ownsPersonal) _personal.dispose();
     if (_ownsDiscovery) _discovery.dispose();
     if (_ownsAnimeCalendar) _animeCalendar.dispose();

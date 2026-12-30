@@ -13,6 +13,8 @@ class PendingWrite {
     required this.path,
     required this.key,
     this.body,
+    this.baseValue,
+    this.version,
   });
 
   final String accountId;
@@ -21,12 +23,28 @@ class PendingWrite {
   final String key;
   final String? body;
 
+  /// 首次修改前的资源值。旧队列没有此字段，不能覆盖已有的服务器记录。
+  final String? baseValue;
+  final String? version;
+
+  PendingWrite withBase(String? value, String? version) => PendingWrite(
+    accountId: accountId,
+    operation: operation,
+    path: path,
+    key: key,
+    body: body,
+    baseValue: value,
+    version: version,
+  );
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'accountId': accountId,
     'operation': operation,
     'path': path,
     'key': key,
     'body': body,
+    if (version != null) 'version': version,
+    if (baseValue != null) 'baseValue': baseValue,
   };
 
   factory PendingWrite.fromJson(Map<String, dynamic> json) => PendingWrite(
@@ -34,6 +52,8 @@ class PendingWrite {
     operation: json['operation'] is String ? json['operation'] as String : '',
     path: json['path'] is String ? json['path'] as String : '',
     key: json['key'] is String ? json['key'] as String : '',
+    version: json['version'] as String?,
+    baseValue: json['baseValue'] is String ? json['baseValue'] as String : null,
     body: json['body'] is String ? json['body'] as String : null,
   );
 }

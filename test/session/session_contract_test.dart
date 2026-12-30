@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neweratv/core/network/api_failure.dart';
 import 'package:neweratv/core/network/api_transport.dart';
@@ -193,6 +195,16 @@ void main() {
     }
   });
 
+  test('注册上报客户端平台，媒体请求不附加平台标识', () {
+    ApiRequest request(String path) =>
+        ApiRequest(method: 'POST', url: Uri.parse('https://qa.example$path'));
+    expect(
+      request('/api/register').wireHeaders['User-Agent'],
+      'NewEraTV/1 (${Platform.operatingSystem})',
+    );
+    expect(request('/media').wireHeaders, isNot(contains('User-Agent')));
+  });
+
   test('登录和刷新携带同源 Origin，轮换后的凭据按站点保存', () async {
     final store = InMemorySessionStore();
     final transport = FakeTransport(
@@ -200,11 +212,19 @@ void main() {
         switch (request.url.path) {
           case '/api/login':
             expect(request.wireHeaders['Origin'], request.url.origin);
+            expect(
+              request.wireHeaders['User-Agent'],
+              'NewEraTV/1 (${Platform.operatingSystem})',
+            );
             return _normalHandler(request, token);
           case '/api/admin/config':
             return _json(401, 'Unauthorized');
           case '/api/auth/refresh':
             expect(request.wireHeaders['Origin'], request.url.origin);
+            expect(
+              request.wireHeaders['User-Agent'],
+              'NewEraTV/1 (${Platform.operatingSystem})',
+            );
             expect(request.headers['Cookie'], 'ntv_refresh=refresh-TOKEN-A');
             return _json(
               200,

@@ -52,7 +52,7 @@ void main() {
           await tap('admin-tab-${tab.wireName}');
           await snap('admin-${tab.wireName}');
           if (tab.wireName == 'version') {
-            expect(find.text('1.0.1'), findsOneWidget);
+            expect(find.text('1.1.0'), findsOneWidget);
             expect(find.text('1.2.0'), findsOneWidget);
           }
           if (['migration', 'reset'].contains(tab.wireName)) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -17,7 +18,7 @@ typedef ProgressResolver = Future<ProgressChoice?> Function(
 /// 个人资料库控制器。
 ///
 /// 所有本地写入先落盘再更新内存；服务器写入失败时保留待同步队列，
-/// 换账号后丢弃旧账号的待同步项，避免重放到另一个账号。
+/// 换账号时仅清除内存中的队列，同一账号重新登录后可继续上传。
 class PersonalController extends ChangeNotifier {
   PersonalController({
     required this.repository,
@@ -43,18 +44,21 @@ class PersonalController extends ChangeNotifier {
   String? _loadError;
   String? _message;
   bool _busy = false;
-  Future<void> _historyTail = Future<void>.value();
+  Future<void>? _localTail;
 
-  Future<T> _queueHistory<T>(T cancelled, Future<T> Function() operation) {
+  Future<T> _local<T>(T cancelled, Future<T> Function() operation) async {
     final generation = _generation;
-    final next = _historyTail.then<T>(
-      (_) => generation == _generation ? operation() : cancelled,
-    );
-    _historyTail = next.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return next;
+    final previous = _localTail;
+    final done = Completer<void>();
+    _localTail = done.future;
+    try {
+      if (previous != null) await previous;
+      if (generation != _generation) return cancelled;
+      return await operation();
+    } finally {
+      if (_localTail == done.future) _localTail = null;
+      done.complete();
+    }
   }
 
   int _generation = 0;
@@ -63,6 +67,7 @@ class PersonalController extends ChangeNotifier {
 
   @override
   void dispose() {
+    stopAutoSync();
     _generation++;
     super.dispose();
   }
@@ -85,8 +90,10 @@ class PersonalController extends ChangeNotifier {
       this.cookie = cookie;
       return;
     }
+    stopAutoSync();
     _generation++;
-    _historyTail = Future<void>.value();
+    _networkTail = Future.value();
+    _localTail = null;
     _snapshot = null;
     _busy = false;
     _loaded = false;
@@ -99,7 +106,7 @@ class PersonalController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> restore() async {
+  Future<void> restore() => _local<void>(null, () async {
     final generation = _generation;
     final key = _spaceKey;
     try {
@@ -108,9 +115,9 @@ class PersonalController extends ChangeNotifier {
       if (generation != _generation) return;
       _loaded = true;
       _snapshot = snapshot;
-      _pending = allPending
-          .where((write) => write.accountId == _accountId)
-          .toList();
+      _pending = _compact(
+        allPending.where((write) => write.accountId == _accountId),
+      );
       _loadError = null;
     } on Object catch (error) {
       if (generation != _generation) return;
@@ -119,173 +126,386 @@ class PersonalController extends ChangeNotifier {
       _loadError = '读取本地资料失败：${error.toString()}';
     }
     notifyListeners();
+  });
+
+  // 网络串行执行，只有落盘时进入本地队列，弱网下仍可正常暂停和切集。
+  late Future<void> _networkTail = Future.value();
+  Timer? _retry;
+  bool _automatic = false;
+  bool _scheduled = false;
+  bool _pullNeeded = false;
+
+  void stopAutoSync() {
+    _automatic = false;
+    _scheduled = false;
+    _pullNeeded = false;
+    _retry?.cancel();
+    _retry = null;
   }
 
-  Future<void> syncFromServer() => _queueHistory<void>(null, _syncFromServer);
-
-  Future<void> _syncFromServer() async {
+  Future<void> startAutoSync() async {
     final generation = _generation;
-    final key = _spaceKey;
-    final api = this.api;
-    final cookie = this.cookie;
-    if (api == null || cookie == null || cookie.isEmpty) return;
+    if (!_loaded && _snapshot == null) await restore();
+    if (generation != _generation ||
+        _loadError != null ||
+        api == null ||
+        cookie == null ||
+        cookie!.isEmpty) {
+      return;
+    }
+    _automatic = true;
+    await refresh();
+  }
 
-    _busy = true;
-    notifyListeners();
-    try {
-      final records = await api.fetchRecords(cookie);
-      if (generation != _generation) return;
-      if (_pending.any((w) => w.operation.startsWith('record.'))) {
-        _message = '有本机进度待处理，请先同步待写入';
+  void flushPending() {
+    if (_pending.isNotEmpty) unawaited(_schedule());
+  }
+
+  Future<void> refresh() {
+    if (!_automatic) return Future.value();
+    _pullNeeded = true;
+    return _schedule();
+  }
+
+  Future<void> _schedule() {
+    if (!_automatic || _scheduled) return _networkTail;
+    _scheduled = true;
+    return _network(() async {
+      _scheduled = false;
+      if (!_automatic) return;
+      final generation = _generation;
+      final full = _pullNeeded;
+      _pullNeeded = false;
+      try {
+        await _syncFromServer(full: full, upload: true);
+      } on Object {
+        if (generation != _generation) return;
+        if (full) _pullNeeded = true;
+        rethrow;
+      }
+    });
+  }
+
+  void _retryLater() {
+    if (!_automatic) return;
+    _retry ??= Timer(const Duration(seconds: 15), () {
+      _retry = null;
+      unawaited(_schedule());
+    });
+  }
+
+  Future<void> _network(Future<void> Function() action) {
+    final generation = _generation;
+    return _networkTail = _networkTail.then((_) async {
+      if (generation != _generation ||
+          api == null ||
+          cookie == null ||
+          cookie!.isEmpty ||
+          _loadError != null) {
         return;
       }
-      final favorites = await api.fetchFavorites(cookie);
-      final remoteHistory = await api.fetchHistory(cookie);
-      final skipConfigs = await api.fetchSkipConfigs(cookie);
-      if (generation != _generation) return;
-      final historyWrites = _pending
-          .where((write) => write.operation.startsWith('history.'))
-          .toList();
-      final history = remoteHistory.toList();
-      final stamps = _snapshot?.historySearchedAt ?? const <String, int>{};
-      for (final write in historyWrites) {
-        if (write.operation == 'history.write') {
-          history.removeWhere((value) => value == write.key);
-          history.insert(0, write.key);
-        } else if (write.operation == 'history.delete') {
-          history.removeWhere((value) => value == write.key);
+      _busy = true;
+      _message = null;
+      notifyListeners();
+      try {
+        await action();
+      } on ApiException catch (error) {
+        if (generation != _generation) return;
+        if (error.isUnauthorized) {
+          stopAutoSync();
+          _message = '登录状态已失效，待同步记录已保留，请重新登录';
+          onUnauthorized?.call();
+        } else {
+          _message = '同步失败，已保留本地数据：${error.message}';
+          _retryLater();
+        }
+      } on Object {
+        if (generation != _generation) return;
+        _message = '同步失败，已保留本地数据';
+        _retryLater();
+      } finally {
+        if (generation == _generation) {
+          _busy = false;
+          notifyListeners();
         }
       }
+    });
+  }
+
+  Future<void> syncFromServer() => _network(_syncFromServer);
+
+  // 单个接口暂时不可用时保留该栏，其他栏目仍可同步。
+  Future<T?> _fetch<T>(Future<T> Function(String) fetch) async {
+    final generation = _generation;
+    try {
+      return await fetch(cookie!);
+    } on ApiException catch (error) {
+      if (error.isUnauthorized ||
+          error.kind == ApiFailureKind.network ||
+          error.isTls ||
+          error.isCancelled) {
+        rethrow;
+      }
+      if (generation == _generation) {
+        _message = '部分资料同步失败，已保留本地数据：${error.message}';
+        if (_automatic) {
+          _pullNeeded = true;
+          _retryLater();
+        }
+      }
+      return null;
+    }
+  }
+
+  Future<void> _syncFromServer({
+    bool full = true,
+    bool upload = false,
+    bool manual = false,
+    Set<(String, String)> rejected = const {},
+    ProgressResolver? resolve,
+  }) async {
+    final generation = _generation;
+    final client = api!;
+    final paths = _pending.map((w) => w.path).toSet();
+    if (!full && paths.isEmpty) return;
+    bool needs(String path) => full || paths.contains(path);
+
+    final versions = <String, String?>{};
+    final remoteRecords = needs('/api/playrecords')
+        ? await _fetch(
+            (cookie) => client.fetchRecords(
+              cookie,
+              onVersion: (v) => versions['/api/playrecords'] = v,
+            ),
+          )
+        : null;
+    if (generation != _generation) return;
+    final remoteFavorites = needs('/api/favorites')
+        ? await _fetch(
+            (cookie) => client.fetchFavorites(
+              cookie,
+              onVersion: (v) => versions['/api/favorites'] = v,
+            ),
+          )
+        : null;
+    if (generation != _generation) return;
+    final remoteHistory = needs('/api/searchhistory')
+        ? await _fetch(client.fetchHistory)
+        : null;
+    if (generation != _generation) return;
+    final remoteSkipConfigs = needs('/api/skipconfigs')
+        ? await _fetch(client.fetchSkipConfigs)
+        : null;
+    if (generation != _generation) return;
+
+    final fetched = {
+      if (remoteRecords != null) '/api/playrecords',
+      if (remoteFavorites != null) '/api/favorites',
+      if (remoteHistory != null) '/api/searchhistory',
+      if (remoteSkipConfigs != null) '/api/skipconfigs',
+    };
+    if (fetched.isEmpty) return;
+    final queue = <PendingWrite>[];
+    final conflicts = <PendingWrite, PlayRecordEntry>{};
+    await _local<void>(null, () async {
+      final local = _snapshot ?? const PersonalSnapshot();
+      final records = remoteRecords ?? {...local.records};
+      final favorites = remoteFavorites ?? {...local.favorites};
+      final history = remoteHistory ?? [...local.history];
+      final skipConfigs = remoteSkipConfigs ?? {...local.skipConfigs};
+      final remaining = <PendingWrite>[];
+      for (final write in _pending) {
+        if (!fetched.contains(write.path)) {
+          remaining.add(write);
+          continue;
+        }
+        final key = write.key;
+        if (rejected.contains((write.path, key))) continue;
+        // 旧版清空操作没有逐条原值，不能向服务器发送整栏删除。
+        if (write.operation.endsWith('.clear')) continue;
+        if (write.path != '/api/searchhistory') {
+          final current = switch (write.path) {
+            '/api/playrecords' => records[key]?.toJson(),
+            '/api/favorites' => favorites[key]?.toJson(),
+            '/api/skipconfigs' => skipConfigs[key]?.toJson(),
+            _ => null,
+          };
+          final encoded = jsonEncode(current);
+          if (encoded == _target(write)) continue;
+          // 离线期间其他设备修改或删除了这一条。设备时钟快也不能抢先覆盖。
+          if (encoded != (write.baseValue ?? 'null')) {
+            final server = records[key];
+            if (manual && write.operation == 'record.write' && server != null) {
+              conflicts[write] = server;
+            } else {
+              _message = '其他设备已更新资料，已采用服务器记录';
+              continue;
+            }
+          }
+        }
+        remaining.add(write);
+        queue.add(write);
+        switch (write.operation) {
+          case 'record.delete':
+            records.remove(key);
+          case 'record.write':
+            if (local.records[key] case final value?) records[key] = value;
+          case 'favorite.delete':
+            favorites.remove(key);
+          case 'favorite.write':
+            if (local.favorites[key] case final value?) favorites[key] = value;
+          case 'skip.delete':
+            skipConfigs.remove(key);
+          case 'skip.write':
+            if (local.skipConfigs[key] case final value?) {
+              skipConfigs[key] = value;
+            }
+          case 'history.delete':
+            history.remove(key);
+          case 'history.write':
+            history.remove(key);
+            history.insert(0, key);
+        }
+      }
+      final bases = {...local.versions};
+      for (final path in fetched) {
+        bases.removeWhere((k, _) => k == path || k.startsWith('$path/'));
+        if (versions[path] case final String version) bases[path] = version;
+      }
       final next = PersonalSnapshot(
+        versions: bases,
         records: records,
         favorites: favorites,
         history: history,
         historySearchedAt: {
           for (final keyword in history)
-            if (stamps[keyword] case final int stamp) keyword: stamp,
+            if (local.historySearchedAt[keyword] case final int stamp)
+              keyword: stamp,
         },
         skipConfigs: skipConfigs,
       );
-      if (generation != _generation) return;
-      await _saveSnapshotAndQueue(key, next, historyWrites, generation);
+      await _saveSnapshotAndQueue(_spaceKey, next, remaining, generation);
       if (generation != _generation) return;
       _snapshot = next;
-      _pending = historyWrites;
-      _loadError = null;
-      _message = null;
-    } on ApiException catch (error) {
-      if (generation != _generation) return;
-      if (error.status == 401) {
-        _pending = <PendingWrite>[];
-        await repository.savePending(key, _pending);
-        if (generation != _generation) return;
-        onUnauthorized?.call();
-        _message = '登录状态已失效，请重新登录';
-      } else {
-        _message = '同步失败，已保留本地数据：${error.message}';
-      }
-    } on Object catch (error) {
-      if (generation != _generation) return;
-      _message = '同步失败，已保留本地数据：${error.toString()}';
-    } finally {
-      if (generation == _generation) {
-        _busy = false;
-        notifyListeners();
-      }
-    }
-  }
-
-  Future<void> replayPending({ProgressResolver? resolve}) =>
-      _queueHistory<void>(null, () => _replayPending(resolve));
-
-  Future<void> _replayPending(ProgressResolver? resolve) async {
-    final generation = _generation;
-    final api = this.api;
-    final cookie = this.cookie;
-    if (api == null || cookie == null || cookie.isEmpty || _pending.isEmpty) {
-      return;
-    }
-    _busy = true;
-    notifyListeners();
-    final queue = _pending
-        .where((write) => write.accountId == _accountId)
-        .toList();
-    _message = null;
+      _pending = remaining;
+    });
+    if (!upload || generation != _generation) return;
+    final stale = <(String, String)>{};
     for (final write in queue) {
+      if (generation != _generation) return;
+      if (!_pending.contains(write)) continue;
       try {
-        if (write.operation == 'record.write') {
-          // 五秒自动保存会产生多个进度，只发送该资源最后一次保存。
-          final latest = queue.lastWhere(
-            (w) => w.operation == 'record.write' && w.key == write.key,
-          );
-          if (!identical(latest, write)) {
-            _pending.remove(write);
+        final server = conflicts[write];
+        final snapshotVersion = versions[write.path];
+        // 旧队列缺少版本时，最多允许写入从未被修改过的条目。
+        var expected =
+            write.version ??
+            (snapshotVersion == null
+                ? null
+                : "${snapshotVersion.split('.').first}.0");
+        if (server != null) {
+          final local = _queuedRecord(write);
+          final choice = await resolve?.call(local, server);
+          if (generation != _generation) return;
+          if (!_pending.contains(write)) continue;
+          if (choice == null) {
+            _message = '两端进度不同，已保留本机待同步记录';
             continue;
           }
-          final local = _queuedRecord(write);
-          final server = (await api.fetchRecords(cookie))[write.key];
+          if (choice == ProgressChoice.server) {
+            await _acknowledge(write, server: server);
+            continue;
+          }
+          // 只有用户明确选择本机进度才使用他看到的服务器版本。
+          expected = snapshotVersion;
+          final current = (await client.fetchRecords(cookie!))[write.key];
           if (generation != _generation) return;
-          if (server != null && server.saveTime >= local.saveTime) {
-            final same =
-                server.index == local.index &&
-                server.playTime == local.playTime;
-            final choice = same
-                ? ProgressChoice.server
-                : await resolve?.call(local, server);
-            if (generation != _generation) return;
-            if (choice == null) {
-              _message = '两端进度不同，已保留本机待同步记录';
-              break;
-            }
-            if (choice == ProgressChoice.server) {
-              final next = (_snapshot ?? const PersonalSnapshot()).copyWith(
-                records: {...?_snapshot?.records, write.key: server},
-              );
-              final remaining = _pending
-                  .where((w) => !_sameWrite(w, write))
-                  .toList();
-              await _saveSnapshotAndQueue(
-                _spaceKey,
-                next,
-                remaining,
-                generation,
-              );
-              if (generation != _generation) return;
-              _snapshot = next;
-              _pending = remaining;
-              continue;
-            }
-            final current = (await api.fetchRecords(cookie))[write.key];
-            if (generation != _generation) return;
-            if (current?.saveTime != server.saveTime ||
-                current?.index != server.index ||
-                current?.playTime != server.playTime) {
-              _message = '服务器进度已变化，请重新同步';
-              break;
-            }
+          if (!_pending.contains(write)) continue;
+          if (!mapEquals(current?.toJson(), server.toJson())) {
+            _message = '服务器进度已变化，请重新同步';
+            continue;
           }
         }
-        await _sendPending(api, cookie, write);
+        String? confirmed;
+        await _sendPending(
+          client,
+          cookie!,
+          write,
+          expected,
+          (v) => confirmed = v,
+        );
         if (generation != _generation) return;
-        _pending.removeWhere((item) => _sameWrite(item, write));
+        await _acknowledge(write, version: confirmed);
       } on ApiException catch (error) {
         if (generation != _generation) return;
-        if (error.status == 401) {
-          _pending = <PendingWrite>[];
-          onUnauthorized?.call();
-          _message = '登录状态已失效，待同步写入已丢弃';
-          break;
+        if (error.isUnauthorized || error.kind != ApiFailureKind.http) rethrow;
+        if (error.status == 409 && versions.containsKey(write.path)) {
+          stale.add((write.path, write.key));
+          continue;
         }
         _message = '待同步写入失败，已保留队列：${error.message}';
-        break;
+        _retryLater();
       }
     }
-    if (generation != _generation) return;
-    await repository.savePending(_spaceKey, _pending);
-    if (generation != _generation) return;
-    _busy = false;
-    notifyListeners();
+    if (stale.isNotEmpty && generation == _generation) {
+      // 仅读回，不用新版本再次发送旧请求。读取失败时原队列保留。
+      await _syncFromServer(full: false, rejected: stale);
+      if (generation == _generation &&
+          !stale.any((key) => _pending.any((w) => (w.path, w.key) == key))) {
+        _message = '其他设备已更新资料，已采用服务器记录';
+      }
+    }
   }
+
+  Future<void> replayPending({ProgressResolver? resolve}) => _network(
+    () => _syncFromServer(
+      full: false,
+      upload: true,
+      manual: true,
+      resolve: resolve,
+    ),
+  );
+
+  String _target(PendingWrite write) {
+    if (write.body == null) return 'null';
+    final payload = jsonDecode(write.body!) as Map<String, dynamic>;
+    return jsonEncode(payload.values.single);
+  }
+
+  Future<void> _acknowledge(
+    PendingWrite write, {
+    PlayRecordEntry? server,
+    String? version,
+  }) => _local<void>(null, () async {
+    final generation = _generation;
+    final remaining = [..._pending];
+    if (!remaining.remove(write)) {
+      // 在上传期间再次保存，下一次比对应以刚确认的值为准。
+      final index = remaining.indexWhere(
+        (w) => w.path == write.path && w.key == write.key,
+      );
+      if (index < 0 || server != null) return;
+      remaining[index] = remaining[index].withBase(_target(write), version);
+    }
+    final snapshot = _snapshot ?? const PersonalSnapshot();
+    if (server != null || version != null) {
+      final next = snapshot.copyWith(
+        versions: version == null
+            ? null
+            : {...snapshot.versions, '${write.path}/${write.key}': version},
+        records: server == null
+            ? null
+            : {...snapshot.records, write.key: server},
+      );
+      await _saveSnapshotAndQueue(_spaceKey, next, remaining, generation);
+      if (generation != _generation) return;
+      _snapshot = next;
+    } else {
+      await repository.savePending(_spaceKey, remaining);
+      if (generation != _generation) return;
+    }
+    _pending = remaining;
+  });
 
   PlayRecordEntry _queuedRecord(PendingWrite write) {
     final payload = jsonDecode(write.body!) as Map<String, dynamic>;
@@ -295,17 +515,12 @@ class PersonalController extends ChangeNotifier {
     );
   }
 
-  bool _sameWrite(PendingWrite a, PendingWrite b) =>
-      a.accountId == b.accountId &&
-      a.operation == b.operation &&
-      a.path == b.path &&
-      a.key == b.key &&
-      a.body == b.body;
-
   Future<void> _sendPending(
     PersonalApi api,
     String cookie,
     PendingWrite write,
+    String? version,
+    void Function(String?) confirmed,
   ) async {
     final payload = write.body == null
         ? <String, dynamic>{}
@@ -319,12 +534,16 @@ class PersonalController extends ChangeNotifier {
             write.key,
             Map<String, dynamic>.from(payload['record'] as Map),
           ),
+          version: version,
+          confirmed: confirmed,
         );
       case 'record.delete':
-        return api.deleteRecord(cookie, write.key);
-      case 'record.clear':
-        // 仅播放记录允许无键清空；收藏永远逐键删除。
-        return api.clearRecords(cookie);
+        return api.deleteRecord(
+          cookie,
+          write.key,
+          version: version,
+          confirmed: confirmed,
+        );
       case 'favorite.write':
         return api.writeFavorite(
           cookie,
@@ -333,20 +552,20 @@ class PersonalController extends ChangeNotifier {
             write.key,
             Map<String, dynamic>.from(payload['favorite'] as Map),
           ),
+          version: version,
+          confirmed: confirmed,
         );
       case 'favorite.delete':
-        return api.deleteFavorite(cookie, write.key);
+        return api.deleteFavorite(
+          cookie,
+          write.key,
+          version: version,
+          confirmed: confirmed,
+        );
       case 'history.write':
         return api.addHistory(cookie, write.key);
       case 'history.delete':
         return api.deleteHistory(cookie, write.key);
-      case 'history.clear':
-        for (final keyword in List<String>.from(
-          _snapshot?.history ?? <String>[],
-        )) {
-          await api.deleteHistory(cookie, keyword);
-        }
-        return;
       case 'skip.write':
         return api.writeSkipConfig(
           cookie,
@@ -365,8 +584,33 @@ class PersonalController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _mutate(PersonalSnapshot next, PendingWrite? write) =>
-      _mutateWithWrites(next, [?write]);
+  // 连续修改只保留最后的意图，比对时仍用第一次修改前的值。
+  List<PendingWrite> _compact(Iterable<PendingWrite> writes) {
+    final latest = <(String, String, int), PendingWrite>{};
+    var historySequence = 0;
+    for (final write in writes) {
+      if (write.operation == 'record.clear') {
+        latest.removeWhere((key, _) => key.$1 == write.path);
+        continue;
+      }
+      final key = (
+        write.path,
+        write.key,
+        write.path == '/api/searchhistory' ? ++historySequence : 0,
+      );
+      final previous = latest.remove(key);
+      latest[key] = previous == null
+          ? write
+          : write.withBase(previous.baseValue, previous.version);
+    }
+    return latest.values.toList();
+  }
+
+  Future<bool> _mutate(
+    PersonalSnapshot next,
+    PendingWrite write, {
+    bool upload = true,
+  }) => _mutateWithWrites(next, [write], upload: upload);
 
   PendingWrite _write(
     String operation,
@@ -379,9 +623,21 @@ class PersonalController extends ChangeNotifier {
     path: path,
     key: key,
     body: body == null ? null : jsonEncode(body),
+    version: _snapshot?.versionFor(path, key),
+    baseValue: switch (path) {
+      '/api/playrecords' => jsonEncode(_snapshot?.records[key]?.toJson()),
+      '/api/favorites' => jsonEncode(_snapshot?.favorites[key]?.toJson()),
+      '/api/skipconfigs' => jsonEncode(_snapshot?.skipConfigs[key]?.toJson()),
+      _ => null,
+    },
   );
 
-  Future<bool> upsertRecord(PlayRecordEntry record) {
+  Future<bool> upsertRecord(
+    PlayRecordEntry record, {
+    bool upload = true,
+    bool Function()? canSave,
+  }) => _local(false, () async {
+    if (canSave?.call() == false) return false;
     if (record.index < 1) {
       _message = '集数必须从 1 起';
       notifyListeners();
@@ -394,29 +650,28 @@ class PersonalController extends ChangeNotifier {
       _write('record.write', '/api/playrecords', record.key, <String, dynamic>{
         'record': record.toJson(),
       }),
+      upload: upload,
     );
-  }
+  });
 
-  Future<bool> deleteRecord(String key) {
+  Future<bool> deleteRecord(String key) => _local(false, () async {
     final records = Map<String, PlayRecordEntry>.from(_snapshot?.records ?? {});
     if (records.remove(key) == null) return Future<bool>.value(true);
     return _mutate(
       (_snapshot ?? const PersonalSnapshot()).copyWith(records: records),
       _write('record.delete', '/api/playrecords', key, null),
     );
-  }
+  });
 
-  Future<bool> clearRecords() {
+  Future<bool> clearRecords() => _local(false, () async {
     if (_snapshot?.records.isEmpty ?? true) return Future<bool>.value(true);
-    return _mutate(
-      (_snapshot ?? const PersonalSnapshot()).copyWith(
-        records: <String, PlayRecordEntry>{},
-      ),
-      _write('record.clear', '/api/playrecords', '', null),
-    );
-  }
+    return _mutateWithWrites(_snapshot!.copyWith(records: const {}), [
+      for (final key in _snapshot!.records.keys)
+        _write('record.delete', '/api/playrecords', key, null),
+    ]);
+  });
 
-  Future<bool> addFavorite(FavoriteEntry favorite) {
+  Future<bool> addFavorite(FavoriteEntry favorite) => _local(false, () async {
     final favorites = Map<String, FavoriteEntry>.from(
       _snapshot?.favorites ?? {},
     );
@@ -430,9 +685,9 @@ class PersonalController extends ChangeNotifier {
         <String, dynamic>{'favorite': favorite.toJson()},
       ),
     );
-  }
+  });
 
-  Future<bool> removeFavorite(String key) {
+  Future<bool> removeFavorite(String key) => _local(false, () async {
     final favorites = Map<String, FavoriteEntry>.from(
       _snapshot?.favorites ?? {},
     );
@@ -441,10 +696,10 @@ class PersonalController extends ChangeNotifier {
       (_snapshot ?? const PersonalSnapshot()).copyWith(favorites: favorites),
       _write('favorite.delete', '/api/favorites', key, null),
     );
-  }
+  });
 
   /// 分栏清空：逐键删除本栏项目，绝不发无键全删请求。
-  Future<bool> clearFavorites(FavoriteOrigin origin) {
+  Future<bool> clearFavorites(FavoriteOrigin origin) => _local(false, () async {
     final favorites = Map<String, FavoriteEntry>.from(
       _snapshot?.favorites ?? {},
     );
@@ -463,7 +718,7 @@ class PersonalController extends ChangeNotifier {
         .map((key) => _write('favorite.delete', '/api/favorites', key, null))
         .toList();
     return _mutateWithWrites(next, writes);
-  }
+  });
 
   Future<void> _saveSnapshotAndQueue(
     String space,
@@ -482,13 +737,14 @@ class PersonalController extends ChangeNotifier {
 
   Future<bool> _mutateWithWrites(
     PersonalSnapshot next,
-    List<PendingWrite> writes,
-  ) async {
+    List<PendingWrite> writes, {
+    bool upload = true,
+  }) async {
     final generation = _generation;
     final space = _spaceKey;
     try {
       if (space.startsWith('site:')) {
-        final pending = List<PendingWrite>.from(_pending)..addAll(writes);
+        final pending = _compact([..._pending, ...writes]);
         await _saveSnapshotAndQueue(space, next, pending, generation);
         if (generation != _generation) return false;
         _pending = pending;
@@ -497,6 +753,7 @@ class PersonalController extends ChangeNotifier {
         if (generation != _generation) return false;
       }
       _snapshot = next;
+      if (upload && writes.isNotEmpty) unawaited(_schedule());
       _message = null;
       notifyListeners();
       return true;
@@ -509,7 +766,7 @@ class PersonalController extends ChangeNotifier {
   }
 
   Future<bool> addHistory(String keyword, {DateTime? searchedAt}) =>
-      _queueHistory(false, () async {
+      _local(false, () async {
         final value = keyword.trim();
         if (value.isEmpty) return false;
         final snapshot = _snapshot ?? const PersonalSnapshot();
@@ -529,7 +786,7 @@ class PersonalController extends ChangeNotifier {
         );
       });
 
-  Future<bool> removeHistory(String keyword) => _queueHistory(false, () async {
+  Future<bool> removeHistory(String keyword) => _local(false, () async {
     final snapshot = _snapshot ?? const PersonalSnapshot();
     if (!snapshot.history.contains(keyword)) return true;
     return _mutate(
@@ -541,7 +798,7 @@ class PersonalController extends ChangeNotifier {
     );
   });
 
-  Future<bool> clearHistory() => _queueHistory(false, () async {
+  Future<bool> clearHistory() => _local(false, () async {
     final snapshot = _snapshot ?? const PersonalSnapshot();
     if (snapshot.history.isEmpty) return true;
     return _mutateWithWrites(
@@ -553,23 +810,26 @@ class PersonalController extends ChangeNotifier {
     );
   });
 
-  Future<bool> setSkipConfig(String key, SkipConfigEntry config) {
-    if (config.introTime < 0 || config.outroTime < 0) {
-      return Future<bool>.value(false);
-    }
-    final configs = Map<String, SkipConfigEntry>.from(
-      _snapshot?.skipConfigs ?? {},
-    );
-    configs[key] = config;
-    return _mutate(
-      (_snapshot ?? const PersonalSnapshot()).copyWith(skipConfigs: configs),
-      _write('skip.write', '/api/skipconfigs', key, <String, dynamic>{
-        'config': config.toJson(),
-      }),
-    );
-  }
+  Future<bool> setSkipConfig(String key, SkipConfigEntry config) => _local(
+    false,
+    () async {
+      if (config.introTime < 0 || config.outroTime < 0) {
+        return Future<bool>.value(false);
+      }
+      final configs = Map<String, SkipConfigEntry>.from(
+        _snapshot?.skipConfigs ?? {},
+      );
+      configs[key] = config;
+      return _mutate(
+        (_snapshot ?? const PersonalSnapshot()).copyWith(skipConfigs: configs),
+        _write('skip.write', '/api/skipconfigs', key, <String, dynamic>{
+          'config': config.toJson(),
+        }),
+      );
+    },
+  );
 
-  Future<bool> removeSkipConfig(String key) {
+  Future<bool> removeSkipConfig(String key) => _local(false, () async {
     final configs = Map<String, SkipConfigEntry>.from(
       _snapshot?.skipConfigs ?? {},
     );
@@ -578,5 +838,5 @@ class PersonalController extends ChangeNotifier {
       (_snapshot ?? const PersonalSnapshot()).copyWith(skipConfigs: configs),
       _write('skip.delete', '/api/skipconfigs', key, null),
     );
-  }
+  });
 }
