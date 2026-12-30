@@ -6,7 +6,7 @@ import '../../core/widgets/dawn_layout.dart';
 import '../playback/domain/playback_preferences_controller.dart';
 import '../playback/ui/vod_info.dart';
 
-const _appVersion = '1.0.1';
+const _appVersion = '1.1.0';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({

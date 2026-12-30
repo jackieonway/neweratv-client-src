@@ -31,8 +31,17 @@ class ApiRequest {
           }.contains(method.toUpperCase()) ||
           url.path == '/api/admin/source/validate');
 
-  Map<String, String> get wireHeaders =>
-      requiresOrigin ? {...headers, 'Origin': url.origin} : headers;
+  Map<String, String> get wireHeaders => {
+    ...headers,
+    if (requiresOrigin) 'Origin': url.origin,
+    // 1 是设备标识格式版本。只向会话接口提供平台，不包含设备唯一标识。
+    if (const {
+      '/api/login',
+      '/api/register',
+      '/api/auth/refresh',
+    }.contains(url.path))
+      'User-Agent': 'NewEraTV/1 (${Platform.operatingSystem})',
+  };
 
   final String? body;
 

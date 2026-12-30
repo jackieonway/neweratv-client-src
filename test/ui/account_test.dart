@@ -293,7 +293,7 @@ void main() {
           expect(find.text(label), findsOneWidget);
         }
         await tapText('关于 NewEraTV');
-        expect(find.text('版本 1.0.1'), findsOneWidget);
+        expect(find.text('版本 1.1.0'), findsOneWidget);
         expect(find.textContaining('电视直播'), findsOneWidget);
         expect(find.byType(AboutDialog), findsNothing);
         expect(find.text('View licenses'), findsNothing);
