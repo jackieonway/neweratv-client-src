@@ -30,7 +30,7 @@
 | 新番放送 | `/api/anime/calendar`、`/api/bangumi/calendar` | 首页优先显示聚合排期中的北京当日作品，无可用完整数据时尝试同日备用排期。片库展示完整周表和待定作品，缺少有效时间时只展示作品信息。 |
 | 搜索 | `/api/search`、`/api/search/ws`、`/api/search/one`、`/api/search/suggestions` | 流式搜索使用 SSE。逐源合并结果，保留部分成功的来源。新查询取消旧请求。 |
 | 点播与续看 | `/api/detail` | 匹配播放源时显示加载提示并可取消。简介优先使用详情内容，缺失时使用同一片源的搜索简介。续看按已有来源、影片和分集恢复。切源前核对作品和集数，失败时保留原播放。 |
-| 频道与节目单 | `/api/live/sources`、`/api/live/channels`、`/api/live/epg`、`/api/live/precheck` | 按来源、分组和收藏浏览。切台时忽略过期请求，节目单缺失时仍可播放。 |
+| 频道与节目单 | `/api/live/sources`、`/api/live/channels`、`/api/live/epg`、`/api/live/precheck`、`/api/live/preferences` | 按来源、分组和收藏浏览。支持自动、强制直连与强制代理及分源偏好，切台时忽略过期请求，节目单缺失时仍可播放。 |
 | 媒体转发 | `/api/proxy/m3u8`、`/api/proxy/segment`、`/api/proxy/key` | 按来源配置选择直连或站点转发。受保护媒体需要设备与站点支持相应协议。 |
 
 ### 推荐与播放规则

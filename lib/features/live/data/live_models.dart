@@ -8,6 +8,7 @@ class LiveSourceEntry {
     this.epg = '',
     this.from = '',
     this.disabled = false,
+    this.playbackPolicy,
   });
 
   final String key;
@@ -17,6 +18,7 @@ class LiveSourceEntry {
   final String epg;
   final String from;
   final bool disabled;
+  final Map<String, dynamic>? playbackPolicy;
 
   static LiveSourceEntry fromJson(Map<String, dynamic> json) => LiveSourceEntry(
     key: json['key'] is String ? json['key'] as String : '',
@@ -26,6 +28,9 @@ class LiveSourceEntry {
     epg: json['epg'] is String ? json['epg'] as String : '',
     from: json['from'] is String ? json['from'] as String : '',
     disabled: json['disabled'] is bool ? json['disabled'] as bool : false,
+    playbackPolicy: json['playbackPolicy'] is Map
+        ? Map<String, dynamic>.from(json['playbackPolicy'] as Map)
+        : null,
   );
 }
 
@@ -37,6 +42,7 @@ class LiveChannelEntry {
     required this.logo,
     required this.group,
     required this.url,
+    this.lineId,
   });
 
   final String id;
@@ -45,6 +51,7 @@ class LiveChannelEntry {
   final String logo;
   final String group;
   final String url;
+  final String? lineId;
 
   String get groupKey => group.isEmpty ? '未分组' : group;
 }

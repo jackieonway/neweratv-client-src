@@ -1,3 +1,5 @@
+import '../../live/data/live_playback_policy.dart';
+
 enum PictureMode {
   contain('适应屏幕'),
   cover('填充屏幕'),
@@ -9,13 +11,14 @@ enum PictureMode {
 }
 
 /// 播放偏好。与跳过配置（personal.skipConfigs）分开存储；
-/// 仅去广告偏好在站点模式同步 `/api/user/preferences`，其余仅本地保存。
+/// 去广告偏好同步 `/api/user/preferences`，直播播放模式同步 `/api/live/preferences`。
 class PlaybackPreferences {
   const PlaybackPreferences({
     this.speed = 1.0,
     this.reverseOrder = false,
     this.autoNext = true,
     this.liveAutoReconnect = true,
+    this.livePlaybackMode = LivePlaybackMode.auto,
     bool wideScreen = false,
     PictureMode? pictureMode,
     this.autoFullscreen = false,
@@ -36,6 +39,9 @@ class PlaybackPreferences {
   /// 直播断流后允许重连；关闭时只保留手动重试。
   final bool liveAutoReconnect;
 
+  /// 直播播放模式（自动优先直连、强制直连、强制代理）。
+  final LivePlaybackMode livePlaybackMode;
+
   /// 宽屏画面（信箱裁切切换）。
   final PictureMode pictureMode;
   bool get wideScreen => pictureMode == PictureMode.cover;
@@ -51,6 +57,7 @@ class PlaybackPreferences {
     bool? reverseOrder,
     bool? autoNext,
     bool? liveAutoReconnect,
+    LivePlaybackMode? livePlaybackMode,
     bool? wideScreen,
     PictureMode? pictureMode,
     bool? autoFullscreen,
@@ -61,6 +68,7 @@ class PlaybackPreferences {
     reverseOrder: reverseOrder ?? this.reverseOrder,
     autoNext: autoNext ?? this.autoNext,
     liveAutoReconnect: liveAutoReconnect ?? this.liveAutoReconnect,
+    livePlaybackMode: livePlaybackMode ?? this.livePlaybackMode,
     pictureMode:
         pictureMode ??
         (wideScreen == null
@@ -84,6 +92,7 @@ class PlaybackPreferences {
     'reverseOrder': reverseOrder,
     'autoNext': autoNext,
     'liveAutoReconnect': liveAutoReconnect,
+    'livePlaybackMode': livePlaybackMode.name,
     'wideScreen': wideScreen,
     if (pictureMode == PictureMode.wide || pictureMode == PictureMode.classic)
       'pictureMode': pictureMode.name,
@@ -99,6 +108,13 @@ class PlaybackPreferences {
             : false,
         autoNext: json['autoNext'] is bool ? json['autoNext'] as bool : true,
         liveAutoReconnect: json['liveAutoReconnect'] != false,
+        // 旧偏好迁移：明确开启直连转自动模式，关闭或未设置保留代理；新用户自动模式。
+        livePlaybackMode: LivePlaybackMode.parse(json['livePlaybackMode']) ??
+            switch (json['liveDirectConnect']) {
+              true => LivePlaybackMode.auto,
+              false => LivePlaybackMode.proxy,
+              _ => LivePlaybackMode.auto,
+            },
         pictureMode: PictureMode.values
             .where((v) => v.name == json['pictureMode'])
             .firstOrNull,

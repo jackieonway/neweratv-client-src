@@ -17,5 +17,6 @@ G_DECLARE_FINAL_TYPE(MyApplication,
  * Returns: a new #MyApplication.
  */
 MyApplication* my_application_new();
+void my_application_set_immersive_lock(MyApplication* self, gboolean enabled);
 
 #endif  // FLUTTER_MY_APPLICATION_H_

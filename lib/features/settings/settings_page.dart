@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import '../../core/app_name.dart';
 import '../../core/theme/theme_mode_controller.dart';
 import '../../core/widgets/dawn_layout.dart';
+import '../live/ui/live_mode_picker.dart';
 import '../playback/domain/playback_preferences_controller.dart';
 import '../playback/ui/vod_info.dart';
 
-const _appVersion = '1.1.0';
+const _appVersion = '1.1.1';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
@@ -77,6 +78,21 @@ class SettingsPage extends StatelessWidget {
                 prefs.preferences.liveAutoReconnect,
                 prefs.setLiveAutoReconnect,
                 key: const ValueKey('settings-live-auto-reconnect'),
+              ),
+              DawnRow(
+                '直播播放模式',
+                trailing: Text(
+                  '${prefs.preferences.livePlaybackMode.label}  ›',
+                ),
+                tap: () async {
+                  final mode = await chooseLivePlaybackMode(
+                    context,
+                    current: prefs.preferences.livePlaybackMode,
+                  );
+                  if (context.mounted && mode != null) {
+                    await prefs.setLivePlaybackMode(mode);
+                  }
+                },
               ),
               toggle(
                 '直播横屏自动全屏',

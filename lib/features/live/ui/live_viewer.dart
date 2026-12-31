@@ -14,6 +14,7 @@ import '../../profile/data/personal_models.dart';
 import '../data/live_models.dart';
 import '../domain/live_controller.dart';
 import 'live_lobby.dart';
+import 'live_mode_picker.dart';
 
 class LiveViewer extends StatefulWidget {
   const LiveViewer({
@@ -122,6 +123,25 @@ class LiveViewerState extends State<LiveViewer> {
                   !prefs.preferences.liveAutoReconnect,
                 ),
               ),
+            PanelRow(
+              title: '本源播放模式',
+              trailing: Text('${c.effectiveMode.label}  ›'),
+              tap: () async {
+                final mode = await chooseLivePlaybackMode(
+                  sheet,
+                  current: c.effectiveMode,
+                  policy: c.policy,
+                );
+                if (mounted && sheet.mounted && mode != null) {
+                  final source = c.selectedSource;
+                  if (source != null && source.isNotEmpty) {
+                    await c.setSourcePlaybackMode(source, mode);
+                  } else {
+                    c.setTemporaryPlaybackMode(mode);
+                  }
+                }
+              },
+            ),
             PanelRow(
               title: '画面比例',
               trailing: Text('${picture.value.label}  ›'),
@@ -663,21 +683,37 @@ class LiveViewerState extends State<LiveViewer> {
   );
   Widget video({double? height}) {
     final playing = c.phase == LivePhase.playing;
-    return SizedBox(
-      height: height ?? MediaQuery.sizeOf(context).width * 9 / 16,
-      child: VideoStage(
-        output: widget.output,
-        surface: pictureSurface,
-        remoteStep: step,
-        playKey: const ValueKey('live-pause'),
-        title: channel?.name ?? '直播',
-        back: c.stop,
-        settings: settings,
-        playing: playing,
-        toggle: playing ? c.pause : c.play,
-        obstruction: failure(),
-        bottom: transport(),
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (c.requiresUpgrade)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFB45309),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: const Text(
+              '当前直播源需要更新客户端版本，部分播放方式不可用',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        SizedBox(
+          height: height ?? MediaQuery.sizeOf(context).width * 9 / 16,
+          child: VideoStage(
+            output: widget.output,
+            surface: pictureSurface,
+            remoteStep: step,
+            playKey: const ValueKey('live-pause'),
+            title: channel?.name ?? '直播',
+            back: c.stop,
+            settings: settings,
+            playing: playing,
+            toggle: playing ? c.pause : c.play,
+            obstruction: failure(),
+            bottom: transport(),
+          ),
+        ),
+      ],
     );
   }
 

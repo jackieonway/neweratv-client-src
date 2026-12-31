@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +25,7 @@ class MainActivity : FlutterActivity() {
         val visibility: Int,
         val statusBarVisible: Boolean,
         val navigationBarVisible: Boolean,
+        val keepScreenOn: Boolean,
         val behavior: Int?,
     )
 
@@ -172,11 +174,13 @@ class MainActivity : FlutterActivity() {
             decor.systemUiVisibility,
             if (Build.VERSION.SDK_INT >= 30) insets?.isVisible(WindowInsets.Type.statusBars()) ?: true else true,
             if (Build.VERSION.SDK_INT >= 30) insets?.isVisible(WindowInsets.Type.navigationBars()) ?: true else true,
+            (window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0,
             if (Build.VERSION.SDK_INT >= 30) window.insetsController?.systemBarsBehavior else null,
         )
         if (!followRotation) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -194,6 +198,11 @@ class MainActivity : FlutterActivity() {
         previous = null
         requestedOrientation = state.orientation
         window.attributes = window.attributes.apply { screenBrightness = state.brightness }
+        if (state.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 state.behavior?.let { systemBarsBehavior = it }
