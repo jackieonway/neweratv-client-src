@@ -381,7 +381,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
                               trailing: tab == AdminTabKey.version && i < 2
                                   ? Text(
                                       i == 0
-                                          ? '1.1.0'
+                                          ? '1.1.1'
                                           : widget.serverVersion ?? '—',
                                       style: TextStyle(color: p.muted),
                                     )

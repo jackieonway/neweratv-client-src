@@ -5,6 +5,8 @@
 #include <gdk/gdkx.h>
 #endif
 
+#include <signal.h>
+
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -13,6 +15,58 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static GPid immersive_lock_pid = 0;
+
+void my_application_set_immersive_lock(MyApplication* self, gboolean enabled) {
+  (void)self;
+  if (enabled) {
+    if (immersive_lock_pid != 0) return;
+    gchar* argv[] = {
+        const_cast<gchar*>("systemd-inhibit"),
+        const_cast<gchar*>("--what=idle:sleep"),
+        const_cast<gchar*>("--why=NewEraTV immersive playback"),
+        const_cast<gchar*>("sleep"),
+        const_cast<gchar*>("infinity"),
+        nullptr,
+    };
+    GError* error = nullptr;
+    if (!g_spawn_async(nullptr, argv, nullptr, G_SPAWN_DO_NOT_REAP_CHILD,
+                       nullptr, nullptr, &immersive_lock_pid, &error)) {
+      g_warning("Unable to keep the display awake: %s", error->message);
+      g_error_free(error);
+      immersive_lock_pid = 0;
+    }
+    return;
+  }
+  if (immersive_lock_pid != 0) {
+    kill(immersive_lock_pid, SIGTERM);
+    g_spawn_close_pid(immersive_lock_pid);
+    immersive_lock_pid = 0;
+  }
+}
+
+static void immersive_method_call_cb(FlMethodChannel* channel,
+                                     FlMethodCall* method_call,
+                                     gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "enter") == 0) {
+    my_application_set_immersive_lock(self, TRUE);
+    fl_method_call_respond(
+        method_call, FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr)),
+        nullptr);
+  } else if (g_strcmp0(method, "leave") == 0) {
+    my_application_set_immersive_lock(self, FALSE);
+    fl_method_call_respond(
+        method_call, FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr)),
+        nullptr);
+  } else {
+    fl_method_call_respond(
+        method_call, FL_METHOD_RESPONSE(fl_method_not_implemented_response_new()),
+        nullptr);
+  }
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -76,6 +130,15 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) immersive_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "neweratv/immersive_playback",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      immersive_channel, immersive_method_call_cb, g_object_ref(self),
+      g_object_unref);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -115,6 +178,7 @@ static void my_application_shutdown(GApplication* application) {
 
   // Perform any actions required at application shutdown.
 
+  my_application_set_immersive_lock(MY_APPLICATION(application), FALSE);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
 

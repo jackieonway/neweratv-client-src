@@ -53,6 +53,13 @@ class LiveHlsSession {
     String? range, {
     bool speculative = false,
   }) async {
+    // 站点凭据只发往本站代理入口，绝不随清单或跳转发往上游。
+    if (target.userInfo.isNotEmpty ||
+        target.origin != site.origin ||
+        !const {'/api/proxy/m3u8', '/api/proxy/segment', '/api/proxy/key'}
+            .contains(target.path)) {
+      throw const FormatException('非本站代理资源');
+    }
     for (var attempt = 0; ; attempt++) {
       final identity = cookie();
       if (_cancel.isCancelled ||

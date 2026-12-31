@@ -11,6 +11,7 @@ import '../../profile/data/personal_models.dart';
 import '../../profile/domain/personal_controller.dart';
 import '../data/live_api.dart';
 import '../data/live_models.dart';
+import '../data/live_playback_policy.dart';
 
 enum LivePhase {
   idle,
@@ -34,7 +35,10 @@ class LiveController extends ChangeNotifier {
     this.proxyBaseResolver,
     this.hlsTransport,
     this.monitorPlayback = false,
-  }) : _cookie = cookieResolver;
+    // 独立构造沿用旧版代理默认；应用启动由播放偏好注入（新用户自动模式）。
+    this.initialPlaybackMode = LivePlaybackMode.proxy,
+  }) : _cookie = cookieResolver,
+       _globalMode = initialPlaybackMode;
 
   final MediaPlayerAdapterFactory adapterFactory;
   final PersonalController? personal;
@@ -45,6 +49,7 @@ class LiveController extends ChangeNotifier {
 
   final ApiTransport? hlsTransport;
   final bool monitorPlayback;
+  final LivePlaybackMode initialPlaybackMode;
   StreamSubscription<MediaFailure>? _failures;
   StreamSubscription<PlaybackTick>? _ticks;
   Timer? _stalled, _retry, _stable;
@@ -203,6 +208,60 @@ class LiveController extends ChangeNotifier {
   bool _disposed = false;
 
   LivePhase _phase = LivePhase.idle;
+  LivePlaybackMode _globalMode;
+  final Map<String, LivePlaybackMode> _sourceModes = <String, LivePlaybackMode>{};
+  LivePlaybackMode? _temporaryMode;
+  LivePlaybackPolicy? _policy;
+  bool _requiresUpgrade = false;
+  bool _fallbackUsed = false;
+
+  LivePlaybackPolicy? get policy => _policy;
+  bool get requiresUpgrade => _requiresUpgrade;
+
+  LivePlaybackMode get effectiveMode => resolveLiveMode(
+    temporary: _temporaryMode,
+    perSource: _selectedSource == null ? null : _sourceModes[_selectedSource],
+    sourceDefault: _policy?.defaultMode,
+    global: _globalMode,
+    policy: _policy,
+  );
+
+  void setGlobalPlaybackMode(LivePlaybackMode mode) {
+    if (_disposed || _globalMode == mode) return;
+    _globalMode = mode;
+    _fallbackUsed = false;
+    notifyListeners();
+  }
+
+  Future<void> setSourcePlaybackMode(
+    String source,
+    LivePlaybackMode? mode,
+  ) async {
+    if (_disposed) return;
+    if (mode == null) {
+      _sourceModes.remove(source);
+    } else {
+      _sourceModes[source] = mode;
+    }
+    _fallbackUsed = false;
+    notifyListeners();
+    final api = this.api;
+    final cookie = _cookie();
+    if (api == null || cookie == null || cookie.isEmpty) return;
+    try {
+      await api.saveLivePreference(source, mode, cookie);
+    } on Object {
+      // 本地选择仍生效，站点同步失败不阻塞播放。
+    }
+  }
+
+  void setTemporaryPlaybackMode(LivePlaybackMode? mode) {
+    if (_disposed || _temporaryMode == mode) return;
+    _temporaryMode = mode;
+    _fallbackUsed = false;
+    notifyListeners();
+  }
+
   List<LiveSourceEntry> _sources = const <LiveSourceEntry>[];
   String? _selectedSource;
   List<LiveChannelEntry> _channels = const <LiveChannelEntry>[];
@@ -315,6 +374,20 @@ class LiveController extends ChangeNotifier {
     try {
       final sources = await _apiSources();
       if (seq != _seq || _disposed) return;
+      final api = this.api;
+      final cookie = _cookie();
+      if (api != null && cookie != null && cookie.isNotEmpty) {
+        try {
+          final prefs = await api.fetchLivePreferences(cookie);
+          if (seq != _seq || _disposed) return;
+          if (prefs.global != null) _globalMode = prefs.global!;
+          _sourceModes
+            ..clear()
+            ..addAll(prefs.sources);
+        } on Object {
+          // 账号偏好不可用时沿用本地/默认模式。
+        }
+      }
       _sources = sources.where((source) => !source.disabled).toList();
       if (_sources.isEmpty) {
         _phase = LivePhase.ready;
@@ -373,10 +446,12 @@ class LiveController extends ChangeNotifier {
     bool stale() =>
         _disposed || scope != _seq || request != _refreshId || !inPlayback;
     try {
-      final result = await _apiChannels(key);
+      final result = await _apiChannelsWithPolicy(key);
       if (stale()) return null;
-      if (result.isEmpty) return false;
-      _channels = result;
+      if (result.channels.isEmpty) return false;
+      _policy = result.policy;
+      _requiresUpgrade = result.requiresUpgrade;
+      _channels = result.channels;
       notifyListeners();
       return true;
     } on Object {
@@ -399,9 +474,12 @@ class LiveController extends ChangeNotifier {
     _phase = LivePhase.loadingChannels;
     notifyListeners();
     try {
-      final channels = await _apiChannels(key);
+      final result = await _apiChannelsWithPolicy(key);
       if (seq != _seq || _disposed) return;
-      _channels = channels;
+      _policy = result.policy;
+      _requiresUpgrade = result.requiresUpgrade;
+      _fallbackUsed = false;
+      _channels = result.channels;
       _phase = LivePhase.ready;
       notifyListeners();
     } on ApiException catch (error) {
@@ -417,7 +495,7 @@ class LiveController extends ChangeNotifier {
     }
   }
 
-  Future<List<LiveChannelEntry>> _apiChannels(String key) async {
+  Future<LiveChannelsResult> _apiChannelsWithPolicy(String key) async {
     final api = this.api;
     if (api == null) {
       throw const ApiException(
@@ -426,12 +504,18 @@ class LiveController extends ChangeNotifier {
         message: '登录状态已失效，请重新登录',
       );
     }
-    return api.fetchChannels(key, _cookie());
+    return api.fetchChannelsWithPolicy(key, _cookie());
   }
 
-  /// 选台：预检成功才替换画面；快速切台只接受最后请求；失败保留旧画面。
-  Future<void> tune(LiveChannelEntry channel, {bool recovery = false}) async {
+  /// 选台：设备直连绕开站点预检与仅限代理的 HLS 会话；
+  /// 自动模式首帧/网络失败最多回退代理一次；快速切台只接受最后请求。
+  Future<void> tune(
+    LiveChannelEntry channel, {
+    bool recovery = false,
+    bool? forceProxy,
+  }) async {
     if (_disposed || (recovery && !_autoReconnect)) return;
+    if (!recovery && forceProxy == null) _fallbackUsed = false;
     if (!recovery) _cancelRecovery();
     final tuneSeq = ++_tuneSeq;
     _attempt = channel;
@@ -439,35 +523,65 @@ class LiveController extends ChangeNotifier {
     _phase = LivePhase.tuning;
     notifyListeners();
 
+    final mode = resolveLiveMode(
+      temporary: forceProxy == true ? LivePlaybackMode.proxy : _temporaryMode,
+      perSource: _selectedSource == null ? null : _sourceModes[_selectedSource],
+      sourceDefault: _policy?.defaultMode,
+      global: _globalMode,
+      policy: _policy,
+    );
+    final isHls = channel.url.startsWith('lt1_') ||
+        _policy != null ||
+        RegExp(r'\.m3u8(?:[?#]|$)', caseSensitive: false).hasMatch(channel.url);
+    final directPlayback = forceProxy != true &&
+        isHls &&
+        (mode == LivePlaybackMode.direct ||
+            (mode == LivePlaybackMode.auto && !_fallbackUsed));
+
+    if (mode == LivePlaybackMode.direct && !isHls) {
+      _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
+      _error = '解码失败：强制直连仅支持 M3U8 直播流';
+      notifyListeners();
+      return;
+    }
+
     final LiveStreamKind kind;
-    try {
-      kind = await _probe(channel);
-    } on ApiException catch (error) {
-      if (tuneSeq != _tuneSeq || _disposed) return;
-      _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
-      _error = error.isUnauthorized ? '登录状态已失效，请重新登录' : error.message;
-      if (recovery &&
-          !error.isUnauthorized &&
-          !error.isForbidden &&
-          !error.isTls) {
-        _scheduleRecovery(_error);
+    if (directPlayback) {
+      // 强制直连与自动直连优先不产生任何站点预检或媒体请求。
+      kind = LiveStreamKind.m3u8;
+    } else {
+      try {
+        kind = await _probe(channel);
+      } on ApiException catch (error) {
+        if (tuneSeq != _tuneSeq || _disposed) return;
+        _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
+        final message = error.isUnauthorized
+            ? '登录状态已失效，请重新登录'
+            : error.message;
+        _error = _fallbackUsed ? '直连与代理均失败：$message' : message;
+        if (recovery &&
+            !error.isUnauthorized &&
+            !error.isForbidden &&
+            !error.isTls) {
+          _scheduleRecovery(_error);
+          return;
+        }
+        _message = null;
+        _armWatchdog();
+        notifyListeners();
+        return;
+      } on Object {
+        if (tuneSeq != _tuneSeq || _disposed) return;
+        _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
+        _error = _fallbackUsed ? '直连与代理均失败：无法预检此频道' : '无法预检此频道，请切换线路';
+        if (recovery) {
+          _scheduleRecovery(_error);
+          return;
+        }
+        _armWatchdog();
+        notifyListeners();
         return;
       }
-      _message = null;
-      _armWatchdog();
-      notifyListeners();
-      return;
-    } on Object {
-      if (tuneSeq != _tuneSeq || _disposed) return;
-      _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
-      _error = '无法预检此频道，请切换线路';
-      if (recovery) {
-        _scheduleRecovery(_error);
-        return;
-      }
-      _armWatchdog();
-      notifyListeners();
-      return;
     }
     if (tuneSeq != _tuneSeq || _disposed) return;
 
@@ -479,11 +593,14 @@ class LiveController extends ChangeNotifier {
     final adapter = adapterFactory();
     _adapter = adapter;
     try {
-      var media = _mediaUrl(channel, kind);
+      var media = directPlayback
+          ? Uri.parse(channel.url)
+          : _mediaUrl(channel, kind);
       Future<Duration?>? preparing;
       final base = proxyBaseResolver?.call();
       final transport = hlsTransport;
-      if (api != null &&
+      if (!directPlayback &&
+          api != null &&
           base != null &&
           transport != null &&
           kind == LiveStreamKind.m3u8 &&
@@ -508,7 +625,7 @@ class LiveController extends ChangeNotifier {
         }
       }
       await (preparing ?? adapter.prepare(media.toString())).timeout(
-        const Duration(seconds: 35),
+        liveFirstFrameTimeout,
       );
       if (tuneSeq != _tuneSeq || _disposed) {
         await adapter.release();
@@ -518,7 +635,8 @@ class LiveController extends ChangeNotifier {
       if (tuneSeq != _tuneSeq || _disposed) return;
       await adapter.play();
       if (tuneSeq != _tuneSeq || _disposed) return;
-      // 预检与首帧都成功才提交当前台。
+      // 首帧都成功才提交当前台。
+      _fallbackUsed = false;
       _currentChannel = channel;
       _epg = const <EpgProgramEntry>[];
       _phase = LivePhase.playing;
@@ -529,14 +647,24 @@ class LiveController extends ChangeNotifier {
     } on MediaFailureException catch (error) {
       final reason = _hls?.failure;
       final rejected = _hls?.authorizationRejected ?? false;
+      final decodeFailure = error.failure.kind == MediaFailureKind.decode;
       if (identical(adapter, _adapter)) await _releaseAdapter();
       if (tuneSeq != _tuneSeq || _disposed) return;
-      _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
-      _error =
-          reason ??
-          (error.failure.kind == MediaFailureKind.decode
+      final cause = reason ??
+          (decodeFailure
               ? '解码失败：${error.failure.message}'
               : '网络错误：${error.failure.message}');
+      if (directPlayback &&
+          mode == LivePlaybackMode.auto &&
+          !recovery &&
+          !rejected &&
+          !decodeFailure &&
+          !_fallbackUsed) {
+        await _fallbackToProxy(channel, tuneSeq);
+        return;
+      }
+      _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
+      _error = _fallbackUsed ? '直连与代理均播放失败：$cause' : cause;
       if (recovery && !rejected) {
         _scheduleRecovery(_error);
         return;
@@ -548,8 +676,17 @@ class LiveController extends ChangeNotifier {
       final failure = _hls?.failure;
       if (identical(adapter, _adapter)) await _releaseAdapter();
       if (tuneSeq != _tuneSeq || _disposed) return;
+      final cause = failure ?? '播放初始化失败，请切换线路';
+      if (directPlayback &&
+          mode == LivePlaybackMode.auto &&
+          !recovery &&
+          !rejected &&
+          !_fallbackUsed) {
+        await _fallbackToProxy(channel, tuneSeq);
+        return;
+      }
       _phase = _currentChannel == null ? LivePhase.failed : LivePhase.playing;
-      _error = failure ?? '播放初始化失败，请切换线路';
+      _error = _fallbackUsed ? '直连与代理均播放失败：$cause' : cause;
       if (recovery && !rejected) {
         _scheduleRecovery(_error);
         return;
@@ -558,9 +695,22 @@ class LiveController extends ChangeNotifier {
     }
   }
 
+  Future<void> _fallbackToProxy(
+    LiveChannelEntry channel,
+    int tuneSeq,
+  ) async {
+    if (_disposed || tuneSeq != _tuneSeq) return;
+    _fallbackUsed = true;
+    LivePlaybackTrace.event(LiveTraceEvent.recovery, value: 1);
+    await tune(channel, recovery: false, forceProxy: true);
+  }
+
   Future<LiveStreamKind> _probe(LiveChannelEntry channel) async {
     final client = api;
     if (client == null) throw StateError("站点未连接");
+    if (channel.url.startsWith('lt1_')) {
+      return client.precheck('', _selectedSource, _cookie(), line: channel.url);
+    }
     return client.precheck(channel.url, _selectedSource, _cookie());
   }
 

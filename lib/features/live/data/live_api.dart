@@ -2,6 +2,7 @@ import '../../../core/network/api_failure.dart';
 import '../../../core/network/api_transport.dart';
 import '../../../core/network/site_url.dart';
 import 'live_models.dart';
+import 'live_playback_policy.dart';
 
 /// 站点直播接口契约（NewEraTV `d78b2b7` routes/live.rs）：
 /// - `GET /api/live/sources` → `{success, data: [LiveSource]}`（disabled 已过滤）；
@@ -75,13 +76,28 @@ class LiveApi {
   Future<List<LiveChannelEntry>> fetchChannels(
     String source,
     String? cookie,
+  ) async =>
+      (await fetchChannelsWithPolicy(source, cookie)).channels;
+
+  /// 频道列表与 P03 策略契约：`policy`、`requiresUpgrade` 与 `lineId`。
+  Future<LiveChannelsResult> fetchChannelsWithPolicy(
+    String source,
+    String? cookie,
   ) async {
     final response = await _get(
       '/api/live/channels?source=${Uri.encodeQueryComponent(source)}',
       cookie,
     );
     _assertOk(response);
-    return _list(response, 'channels')
+    final body = response.jsonBody;
+    if (body == null || body['success'] != true) {
+      throw const ApiException(kind: ApiFailureKind.parse, message: '直播返回失败');
+    }
+    final items = body['data'];
+    if (items is! List) {
+      throw const ApiException(kind: ApiFailureKind.parse, message: '直播列表格式错误');
+    }
+    final channels = items
         .whereType<Map>()
         .map(
           (item) => LiveChannelEntry(
@@ -91,11 +107,66 @@ class LiveApi {
             logo: item['logo'] is String ? item['logo'] as String : '',
             group: item['group'] is String ? item['group'] as String : '',
             url: item['url'] is String ? item['url'] as String : '',
+            lineId: item['lineId'] is String ? item['lineId'] as String : null,
           ),
         )
         .where((channel) => channel.name.isNotEmpty && channel.url.isNotEmpty)
         .toList();
+    final policyJson = body['policy'];
+    return LiveChannelsResult(
+      channels: channels,
+      policy: policyJson is Map<String, dynamic>
+          ? LivePlaybackPolicy.fromJson(policyJson)
+          : null,
+      requiresUpgrade: body['requiresUpgrade'] == true,
+    );
   }
+
+  /// 账号播放偏好：全局 source 为空字符串，分源使用来源 key。
+  Future<({LivePlaybackMode? global, Map<String, LivePlaybackMode> sources})>
+      fetchLivePreferences(String? cookie) async {
+    final response = await _get('/api/live/preferences', cookie);
+    _assertOk(response);
+    final body = response.jsonBody;
+    final data = body?['data'];
+    final sources = <String, LivePlaybackMode>{};
+    if (data is Map && data['sources'] is Map) {
+      for (final entry in (data['sources'] as Map).entries) {
+        final key = entry.key;
+        final mode = LivePlaybackMode.parse(entry.value);
+        if (key is String && mode != null) sources[key] = mode;
+      }
+    }
+    return (
+      global: data is Map ? LivePlaybackMode.parse(data['global']) : null,
+      sources: sources,
+    );
+  }
+
+  Future<void> saveLivePreference(
+    String source,
+    LivePlaybackMode? mode,
+    String? cookie,
+  ) async {
+    final response = await _transport.send(
+      ApiRequest(
+        method: 'POST',
+        url: SiteUrl.endpoint(_base, '/api/live/preferences'),
+        headers: <String, String>{
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+        },
+        body: '{"source":"${_escape(source)}","mode":${mode == null ? 'null' : '"${mode.name}"'}}',
+      ),
+    );
+    _assertOk(response);
+  }
+
+  String _escape(String value) => value
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('\n', '\\n');
 
   Future<List<EpgProgramEntry>> fetchEpg(
     String source,
@@ -123,11 +194,15 @@ class LiveApi {
   Future<LiveStreamKind> precheck(
     String url,
     String? source,
-    String? cookie,
-  ) async {
+    String? cookie, {
+    String? line,
+  }) async {
     final query = StringBuffer(
       '/api/live/precheck?url=${Uri.encodeQueryComponent(url)}',
     );
+    if (line != null && line.isNotEmpty) {
+      query.write('&line=${Uri.encodeQueryComponent(line)}');
+    }
     if (source != null && source.isNotEmpty) {
       query.write('&moontv-source=${Uri.encodeQueryComponent(source)}');
     }
@@ -171,10 +246,17 @@ class LiveApi {
     };
   }
 
-  /// 媒体路径拼接：m3u8 经站点代理，其余直连。
+  /// 媒体路径拼接：m3u8 经站点代理，私密源使用服务端不透明标识，其余直连。
   /// 遵守「站点 Cookie 不随跨域媒体请求转发」：代理请求不带 Cookie 头。
   Uri mediaUrl(Uri base, String url, LiveStreamKind kind, String? source) {
     if (kind == LiveStreamKind.m3u8 && source != null && source.isNotEmpty) {
+      if (url.startsWith('lt1_')) {
+        return SiteUrl.endpoint(
+          base,
+          '/api/proxy/m3u8?line=${Uri.encodeQueryComponent(url)}'
+          '&moontv-source=${Uri.encodeQueryComponent(source)}&native=1',
+        );
+      }
       return SiteUrl.endpoint(
         base,
         '/api/proxy/m3u8?url=${Uri.encodeQueryComponent(url)}'
