@@ -1,6 +1,7 @@
 import '../../../core/network/api_failure.dart';
 import '../../../core/network/api_transport.dart';
 import '../../../core/network/site_url.dart';
+import '../../live/data/live_playback_policy.dart';
 
 /// `/api/user/preferences` 契约（阶段 10 主责路径）：
 /// - `GET` → `{"blockAdEnabled": bool}`（无记录默认 true）；
@@ -79,5 +80,43 @@ class PreferencesApi {
     final json = response.jsonBody;
     final value = json?['blockAdEnabled'];
     return value is bool ? value : enabled;
+  }
+
+  /// 回读账号级直播播放偏好；null 表示尚未设置。
+  Future<LivePlaybackMode?> fetchLivePlaybackMode(String? cookie) async {
+    final response = await _send(
+      'GET',
+      SiteUrl.endpoint(_base, '/api/live/preferences'),
+      cookie,
+    );
+    if (!_ok(response)) {
+      throw ApiException(
+        kind: ApiFailureKind.http,
+        status: response.statusCode,
+        message: '读取直播播放偏好失败：HTTP ${response.statusCode}',
+      );
+    }
+    final data = response.jsonBody?['data'];
+    return data is Map ? LivePlaybackMode.parse(data['global']) : null;
+  }
+
+  /// 保存账号级直播播放偏好（source 为空字符串）。
+  Future<void> saveLivePlaybackMode(
+    LivePlaybackMode mode,
+    String? cookie,
+  ) async {
+    final response = await _send(
+      'POST',
+      SiteUrl.endpoint(_base, '/api/live/preferences'),
+      cookie,
+      body: '{"source":"","mode":"${mode.name}"}',
+    );
+    if (!_ok(response)) {
+      throw ApiException(
+        kind: ApiFailureKind.http,
+        status: response.statusCode,
+        message: '保存直播播放偏好失败：HTTP ${response.statusCode}',
+      );
+    }
   }
 }

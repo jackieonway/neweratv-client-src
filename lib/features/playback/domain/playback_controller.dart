@@ -174,6 +174,12 @@ class PlaybackController extends ChangeNotifier {
   Future<void> open(PlaybackTarget target, {bool autoPlay = true}) async {
     final seq = ++_seq;
     _cancelSwitch();
+    // 账号资料是异步恢复的。确保播放启动前已经拿到本地跳过配置，
+    // 避免 Android 快速点击进入播放时以空配置开始首集。
+    if (!personal.loaded && personal.snapshot == null) {
+      await personal.restore();
+      if (_disposed || seq != _seq) return;
+    }
     _media = null;
     _lastTarget = target;
     _recordExists = false;
@@ -646,6 +652,18 @@ class PlaybackController extends ChangeNotifier {
     }
     final ok = await personal.setSkipConfig(media.key, config);
     if (!_disposed && identical(media, _media)) {
+      if (ok &&
+          config.enable &&
+          config.introTime > 0 &&
+          !_userSeekedThisEpisode &&
+          _position < Duration(seconds: config.introTime)) {
+        final adapter = _adapter;
+        if (adapter != null) {
+          await adapter.seekTo(Duration(seconds: config.introTime));
+          if (_disposed || !identical(media, _media)) return false;
+          _position = Duration(seconds: config.introTime);
+        }
+      }
       // 标记片尾时已在跳过区间，本次播放仍允许继续看到结尾。
       if (ok && duration != null) {
         final start = _outroStart(duration);

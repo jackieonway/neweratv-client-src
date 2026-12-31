@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../core/network/api_failure.dart';
+import '../../live/data/live_playback_policy.dart';
 import '../data/playback_preferences.dart';
 import '../data/preferences_api.dart';
 
@@ -167,6 +168,35 @@ class PlaybackPreferencesController extends ChangeNotifier {
 
   Future<void> setLiveAutoReconnect(bool value) =>
       _setLocal(() => _preferences.copyWith(liveAutoReconnect: value));
+
+  /// 直播播放模式：本地先落盘，再同步站点账号偏好；失败保留本地值并提示。
+  Future<void> setLivePlaybackMode(LivePlaybackMode mode) async {
+    final generation = _generation;
+    await _setLocal(() => _preferences.copyWith(livePlaybackMode: mode));
+    if (generation != _generation) return;
+    final api = this.api;
+    final cookie = cookieResolver?.call();
+    if (api == null || cookie == null || cookie.isEmpty) return;
+    _busy = true;
+    notifyListeners();
+    try {
+      await api.saveLivePlaybackMode(mode, cookie);
+      _message = null;
+    } on ApiException catch (error) {
+      if (generation != _generation) return;
+      _message = error.isUnauthorized
+          ? '登录状态已失效，直播模式暂以本地为准'
+          : '同步直播播放模式失败，暂以本地为准：${error.message}';
+    } on Object catch (error) {
+      if (generation != _generation) return;
+      _message = '同步直播播放模式失败，暂以本地为准：${error.toString()}';
+    } finally {
+      if (generation == _generation) {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
 
   Future<void> setAutoFullscreen(bool value) =>
       _setLocal(() => _preferences.copyWith(autoFullscreen: value));

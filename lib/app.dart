@@ -190,6 +190,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
       personal: _personal,
       cookieResolver: () => _session.snapshot?.cookie,
       proxyBaseResolver: () => _session.base,
+      initialPlaybackMode: _playbackPrefs.preferences.livePlaybackMode,
     );
     _playbackPrefs.addListener(_syncLiveRecoveryPreference);
     _liveLifecycle = AppLifecycleListener(
@@ -300,6 +301,7 @@ class _NewEraTVAppState extends State<NewEraTVApp> {
 
   void _syncLiveRecoveryPreference() {
     _live.setAutoReconnect(_playbackPrefs.preferences.liveAutoReconnect);
+    _live.setGlobalPlaybackMode(_playbackPrefs.preferences.livePlaybackMode);
   }
 
   @override

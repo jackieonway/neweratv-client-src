@@ -355,6 +355,25 @@ void main() {
       expect(controller.position, const Duration(seconds: 6));
     });
 
+    test('播放中保存片头跳过后立即定位到片头结束位置', () async {
+      final adapter = FakeMediaAdapter(duration: const Duration(seconds: 600));
+      final controller = PlaybackController(
+        loader: FnTestLoader((_) async => testMedia(count: 3)),
+        personal: personalWithSkips(null),
+        adapterFactory: () => adapter,
+      );
+      await controller.open(testTarget());
+      expect(controller.position, Duration.zero);
+
+      final saved = await controller.saveSkipConfiguration(
+        const SkipConfigEntry(enable: true, introTime: 90, outroTime: 0),
+      );
+
+      expect(saved, isTrue);
+      expect(controller.position, const Duration(seconds: 90));
+      expect(adapter.seeks, <Duration>[const Duration(seconds: 90)]);
+    });
+
     test('续看位置在片头之后时以续看为准', () async {
       final adapter = FakeMediaAdapter(duration: const Duration(seconds: 600));
       final personal = PersonalController(
